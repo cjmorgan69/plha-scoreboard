@@ -1338,68 +1338,152 @@
         });
       }
 
+      // ---------- Resilient connection: auto-reconnect, heartbeat, keep-awake ----------
+      const HOST_CODE_KEY = 'plha_host_code';
+      const ROLE_KEY = 'plha_peer_role';
+      const JOIN_CODE_KEY = 'plha_join_code';
+      let peerRole = null;        // 'host' | 'join'
+      let hostCode = null;
+      let joinCode = null;
+      let hostConn = null;        // joiner's link to the host
+      let lastHeard = 0;
+      let reconnectTimer = null;
+      let everConnected = false;
+      let awaitingFirstSync = false;
+
+      function remember(key, val) { try { if (val == null) localStorage.removeItem(key); else localStorage.setItem(key, val); } catch (e) {} }
+      function recall(key) { try { return localStorage.getItem(key); } catch (e) { return null; } }
+
+      function applyRemoteState(data, fromJoinerSide) {
+        if (fromJoinerSide && awaitingFirstSync) {
+          // First sync after (re)connecting: catch up silently, don't replay an old goal
+          awaitingFirstSync = false;
+          state = Object.assign({}, state, data.state);
+          if (state.lastEvent) lastProcessedEventId = state.lastEvent.id;
+          saveAndBroadcast(true);
+          renderAll();
+          return;
+        }
+        state = Object.assign({}, state, data.state);
+        saveAndBroadcast(true);
+        if (bc) { try { bc.postMessage({ type: 'STATE_SYNC', state: state }); } catch (e) {} }
+        renderAll();
+        if (state.lastEvent) handleEventEffects(state.lastEvent);
+      }
+
+      function handleIncoming(conn, data, isHost) {
+        if (!data) return;
+        if (data.type === 'PING') { try { conn.send({ type: 'PONG' }); } catch (e) {} return; }
+        if (data.type === 'PONG') return;
+        if (isHost) {
+          // Relay to every other connected screen
+          peerConnections.forEach((c) => {
+            if (c !== conn && c.open) { try { c.send(data); } catch (e) {} }
+          });
+        }
+        if (handleReplayMessage(data)) return;
+        if (data.type === 'CLEAR_GOAL') {
+          hideGoalAnimation(false);
+        } else if (data.type === 'STATE_SYNC' && data.state) {
+          applyRemoteState(data, !isHost);
+        }
+      }
+
+      function scheduleReconnect(ms) {
+        if (reconnectTimer) return;
+        reconnectTimer = setTimeout(() => {
+          reconnectTimer = null;
+          if (peerRole === 'host') startHostPeer();
+          else if (peerRole === 'join') startJoin();
+        }, ms || 2000);
+      }
+
+      function showHostInfo(id) {
+        document.getElementById('hosted-room-info').classList.remove('hidden');
+        document.getElementById('hosted-room-code').textContent = id;
+        const linkEl = document.getElementById('hosted-room-link');
+        if (linkEl) {
+          const url = location.origin + location.pathname + '?view=display&room=' + id;
+          linkEl.textContent = url;
+          linkEl.href = url;
+        }
+        const hudRoom = document.getElementById('display-hud-room');
+        if (hudRoom) {
+          hudRoom.textContent = 'Room: ' + id;
+          hudRoom.classList.remove('hidden');
+        }
+      }
+
+      // HOST — keeps the same room code, so screens can always find it again
       function hostWebRoom() {
         if (typeof Peer === 'undefined') {
           showToast('Web Remote unavailable offline. Local 2nd Display sync still works!', 'amber');
           return;
         }
-        const code = 'PLHA-' + Math.floor(1000 + Math.random() * 9000);
-        try {
-          if (peer) peer.destroy();
-          peer = new Peer(code);
-          setPeerStatus('Connecting...', false);
-          peer.on('open', (id) => {
-            setPeerStatus('Hosting ' + id, true);
-            document.getElementById('hosted-room-info').classList.remove('hidden');
-            document.getElementById('hosted-room-code').textContent = id;
-            const linkEl = document.getElementById('hosted-room-link');
-            if (linkEl) {
-              const url = location.origin + location.pathname + '?view=display&room=' + id;
-              linkEl.textContent = url;
-              linkEl.href = url;
-            }
-            const hudRoom = document.getElementById('display-hud-room');
-            if (hudRoom) {
-              hudRoom.textContent = 'Room: ' + id;
-              hudRoom.classList.remove('hidden');
-            }
-            showToast('Hosting Web Room: ' + id, 'cyan');
-          });
-          peer.on('connection', (conn) => {
-            peerConnections.push(conn);
-            conn.on('open', () => {
-              conn.send({ type: 'STATE_SYNC', state: state });
-              showToast('Remote device connected!', 'emerald');
-            });
-            conn.on('close', () => {
-              peerConnections = peerConnections.filter((c) => c !== conn);
-            });
-            conn.on('data', (data) => {
-              // Relay to every other connected screen
-              peerConnections.forEach((c) => {
-                if (c !== conn && c.open) { try { c.send(data); } catch (e) {} }
-              });
-              if (handleReplayMessage(data)) return;
-              if (data && data.type === 'CLEAR_GOAL') {
-                hideGoalAnimation(false);
-              } else if (data && data.type === 'STATE_SYNC' && data.state) {
-                state = Object.assign({}, state, data.state);
-                saveAndBroadcast(true);
-                if (bc) { try { bc.postMessage({ type: 'STATE_SYNC', state: state }); } catch (e) {} }
-                renderAll();
-                if (state.lastEvent) handleEventEffects(state.lastEvent);
-              }
-            });
-          });
-          peer.on('error', () => {
-            setPeerStatus('Room Error', false);
-            showToast('Could not connect to Web Remote broker.', 'rose');
-          });
-        } catch (e) {
-          showToast('Web Remote unavailable in this browser.', 'rose');
+        hostCode = recall(HOST_CODE_KEY);
+        if (!hostCode) {
+          hostCode = 'PLHA-' + Math.floor(1000 + Math.random() * 9000);
+          remember(HOST_CODE_KEY, hostCode);
         }
+        peerRole = 'host';
+        remember(ROLE_KEY, 'host');
+        everConnected = false;
+        startHostPeer();
       }
 
+      function startHostPeer() {
+        clearTimeout(reconnectTimer); reconnectTimer = null;
+        // Signalling dropped but peer still alive: just reconnect it (keeps screens attached)
+        if (peer && !peer.destroyed && peer.disconnected && peer.id === hostCode) {
+          setPeerStatus('Reconnecting...', false);
+          try { peer.reconnect(); return; } catch (e) {}
+        }
+        if (peer && !peer.destroyed && !peer.disconnected && peer.id === hostCode) return;
+        try { if (peer) peer.destroy(); } catch (e) {}
+        peerConnections = [];
+        try {
+          peer = new Peer(hostCode);
+        } catch (e) {
+          showToast('Web Remote unavailable in this browser.', 'rose');
+          return;
+        }
+        setPeerStatus('Connecting...', false);
+        peer.on('open', (id) => {
+          setPeerStatus('Hosting ' + id, true);
+          showHostInfo(id);
+          if (!everConnected) showToast('Hosting Web Room: ' + id, 'cyan');
+          everConnected = true;
+        });
+        peer.on('connection', (conn) => {
+          conn.lastHeard = Date.now();
+          peerConnections.push(conn);
+          conn.on('open', () => {
+            conn.lastHeard = Date.now();
+            try { conn.send({ type: 'STATE_SYNC', state: state }); } catch (e) {}
+            showToast('Scoreboard connected', 'emerald');
+          });
+          conn.on('data', (data) => { conn.lastHeard = Date.now(); handleIncoming(conn, data, true); });
+          const drop = () => { peerConnections = peerConnections.filter((c) => c !== conn); };
+          conn.on('close', drop);
+          conn.on('error', drop);
+        });
+        peer.on('disconnected', () => {
+          setPeerStatus('Reconnecting...', false);
+          scheduleReconnect(1500);
+        });
+        peer.on('error', (err) => {
+          setPeerStatus('Reconnecting...', false);
+          // 'unavailable-id' = the room code is still held from a moment ago; wait and retry
+          if (err && err.type === 'unavailable-id') {
+            try { peer.destroy(); } catch (e) {}
+            scheduleReconnect(5000);
+          } else if (peer.destroyed || peer.disconnected) {
+            scheduleReconnect(3000);
+          }
+        });
+      }
+
+      // JOIN — retries forever until the host is back
       function joinWebRoom(roomCode) {
         if (!roomCode) {
           showToast('Enter a room code like PLHA-1234', 'amber');
@@ -1409,36 +1493,139 @@
           showToast('Web Remote unavailable offline.', 'amber');
           return;
         }
-        try {
-          if (peer) peer.destroy();
-          peer = new Peer();
-          setPeerStatus('Joining...', false);
-          peer.on('open', () => {
-            const conn = peer.connect(roomCode.trim().toUpperCase());
-            conn.on('open', () => {
-              peerConnections = [conn];
-              setPeerStatus('Connected: ' + roomCode.toUpperCase(), true);
-              showToast('Connected to ' + roomCode.toUpperCase(), 'emerald');
-              // Host sends the live game on connect; joiners never push their old local state
-            });
-            conn.on('data', (data) => {
-              if (handleReplayMessage(data)) return;
-              if (data && data.type === 'CLEAR_GOAL') {
-                hideGoalAnimation(false);
-              } else if (data && data.type === 'STATE_SYNC' && data.state) {
-                state = Object.assign({}, state, data.state);
-                saveAndBroadcast(true);
-                renderAll();
-                if (state.lastEvent) handleEventEffects(state.lastEvent);
-              }
-            });
-            conn.on('error', () => {
-              setPeerStatus('Join Failed', false);
-              showToast('Could not reach room ' + roomCode, 'rose');
-            });
+        joinCode = roomCode.trim().toUpperCase();
+        peerRole = 'join';
+        remember(ROLE_KEY, 'join');
+        remember(JOIN_CODE_KEY, joinCode);
+        everConnected = false;
+        if (peer && peer.id === recall(HOST_CODE_KEY)) { try { peer.destroy(); } catch (e) {} peer = null; }
+        startJoin();
+      }
+
+      function startJoin() {
+        clearTimeout(reconnectTimer); reconnectTimer = null;
+        if (!peer || peer.destroyed) {
+          try { peer = new Peer(); } catch (e) { showToast('Web Remote unavailable.', 'rose'); return; }
+          setPeerStatus('Joining ' + joinCode + '...', false);
+          peer.on('open', connectToHost);
+          peer.on('disconnected', () => {
+            if (peerRole !== 'join') return;
+            try { peer.reconnect(); } catch (e) { scheduleReconnect(2000); }
           });
-        } catch (e) {
-          showToast('Web Remote unavailable.', 'rose');
+          peer.on('error', (err) => {
+            if (peerRole !== 'join') return;
+            if (err && err.type === 'peer-unavailable') {
+              setPeerStatus('Waiting for host ' + joinCode + '...', false);
+            } else {
+              setPeerStatus('Reconnecting...', false);
+            }
+            if (peer.destroyed) peer = null;
+            scheduleReconnect(3000);
+          });
+        } else if (peer.disconnected) {
+          setPeerStatus('Reconnecting...', false);
+          try { peer.reconnect(); } catch (e) { try { peer.destroy(); } catch (e2) {} peer = null; scheduleReconnect(1000); }
+        } else if (peer.open) {
+          connectToHost();
+        }
+      }
+
+      function connectToHost() {
+        if (peerRole !== 'join' || !peer || peer.destroyed) return;
+        if (hostConn) { const old = hostConn; hostConn = null; try { old.close(); } catch (e) {} }
+        setPeerStatus('Joining ' + joinCode + '...', false);
+        const conn = peer.connect(joinCode, { reliable: true });
+        hostConn = conn;
+        peerConnections = [conn];
+        const openTimeout = setTimeout(() => {
+          if (hostConn === conn && !conn.open) scheduleReconnect(500);
+        }, 10000);
+        conn.on('open', () => {
+          clearTimeout(openTimeout);
+          lastHeard = Date.now();
+          awaitingFirstSync = true;
+          setPeerStatus('Connected: ' + joinCode, true);
+          if (!everConnected) showToast('Connected to ' + joinCode, 'emerald');
+          everConnected = true;
+        });
+        conn.on('data', (data) => { lastHeard = Date.now(); handleIncoming(conn, data, false); });
+        const lost = () => {
+          if (hostConn !== conn) return;
+          hostConn = null;
+          setPeerStatus('Reconnecting...', false);
+          scheduleReconnect(1500);
+        };
+        conn.on('close', lost);
+        conn.on('error', lost);
+      }
+
+      // Heartbeat: spots silent drop-outs and repairs them
+      function heartbeat() {
+        if (peerRole === 'join') {
+          if (hostConn && hostConn.open) {
+            try { hostConn.send({ type: 'PING' }); } catch (e) {}
+            if (Date.now() - lastHeard > 12000) {
+              const dead = hostConn; hostConn = null;
+              try { dead.close(); } catch (e) {}
+              setPeerStatus('Reconnecting...', false);
+              scheduleReconnect(200);
+            }
+          } else if (!reconnectTimer && !hostConn) {
+            scheduleReconnect(1000);
+          }
+        } else if (peerRole === 'host') {
+          const now = Date.now();
+          peerConnections = peerConnections.filter((c) => {
+            if (c.open && now - (c.lastHeard || now) > 20000) { try { c.close(); } catch (e) {} return false; }
+            return c.open || now - (c.lastHeard || now) < 15000;
+          });
+          if (!peer || peer.destroyed || peer.disconnected) scheduleReconnect(500);
+          else if (peer.open) setPeerStatus('Hosting ' + hostCode + (peerConnections.length ? ' · ' + peerConnections.filter((c) => c.open).length + ' screen(s)' : ''), true);
+        }
+      }
+
+      // Keep the screen awake so iOS doesn't lock and freeze the page
+      let wakeLock = null;
+      async function keepAwake() {
+        try {
+          if ('wakeLock' in navigator && document.visibilityState === 'visible' && (!wakeLock || wakeLock.released)) {
+            wakeLock = await navigator.wakeLock.request('screen');
+          }
+        } catch (e) {}
+      }
+
+      function onBackInFocus() {
+        if (document.visibilityState !== 'visible') return;
+        keepAwake();
+        if (peerRole === 'join' && (!hostConn || !hostConn.open || Date.now() - lastHeard > 6000)) {
+          clearTimeout(reconnectTimer); reconnectTimer = null;
+          startJoin();
+        } else if (peerRole === 'host' && (!peer || peer.destroyed || peer.disconnected)) {
+          clearTimeout(reconnectTimer); reconnectTimer = null;
+          startHostPeer();
+        }
+      }
+
+      function initConnection() {
+        setInterval(heartbeat, 4000);
+        document.addEventListener('visibilitychange', onBackInFocus);
+        window.addEventListener('pageshow', onBackInFocus);
+        window.addEventListener('online', onBackInFocus);
+        document.addEventListener('click', keepAwake, { passive: true });
+        document.addEventListener('touchend', keepAwake, { passive: true });
+        keepAwake();
+
+        const roomParam = new URLSearchParams(window.location.search).get('room');
+        if (roomParam) {
+          const roomInput = document.getElementById('input-room-code');
+          if (roomInput) roomInput.value = roomParam.toUpperCase();
+          joinWebRoom(roomParam);
+        } else if (recall(ROLE_KEY) === 'host' && recall(HOST_CODE_KEY)) {
+          hostWebRoom(); // resume hosting the same room after a reload
+        } else if (recall(ROLE_KEY) === 'join' && recall(JOIN_CODE_KEY)) {
+          const roomInput = document.getElementById('input-room-code');
+          if (roomInput) roomInput.value = recall(JOIN_CODE_KEY);
+          joinWebRoom(recall(JOIN_CODE_KEY));
         }
       }
 
@@ -2002,12 +2189,7 @@
         renderViewMode();
         renderAll();
         startClockTicker();
-        const roomParam = new URLSearchParams(window.location.search).get('room');
-        if (roomParam) {
-          const roomInput = document.getElementById('input-room-code');
-          if (roomInput) roomInput.value = roomParam.toUpperCase();
-          joinWebRoom(roomParam);
-        }
+        initConnection();
         if (typeof lucide !== 'undefined' && lucide.createIcons) {
           lucide.createIcons();
         }
