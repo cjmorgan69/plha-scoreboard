@@ -995,7 +995,17 @@
         }
       }
 
-      function hideGoalAnimation(broadcastClear) {
+      function hideGoalAnimation(broadcastClear, force) {
+        // If a replay clip is still arriving, hold the GOAL screen (max 25s) and cut straight to the clip
+        if (!force && replayIncoming && goalIsShowing()) {
+          if (!goalHeldForReplay) {
+            goalHeldForReplay = true;
+            clearTimeout(goalTimeout);
+            goalTimeout = setTimeout(() => hideGoalAnimation(false, true), 25000);
+          }
+          return;
+        }
+        goalHeldForReplay = false;
         clearTimeout(goalTimeout);
         const overlay = document.getElementById('goal-overlay');
         const stage = document.getElementById('scoreboard-stage');
@@ -1010,6 +1020,11 @@
             try { bc.postMessage({ type: 'CLEAR_GOAL' }); } catch (e) {}
           }
           broadcastToPeers({ type: 'CLEAR_GOAL' });
+        }
+        if (pendingReplayBlob) {
+          const blob = pendingReplayBlob;
+          pendingReplayBlob = null;
+          showReplay(blob);
         }
       }
 
@@ -1112,6 +1127,23 @@
       let replayIncoming = null;
       let replayUrl = null;
       let replaySending = false;
+      let pendingReplayBlob = null;
+      let goalHeldForReplay = false;
+
+      function goalIsShowing() {
+        const o = document.getElementById('goal-overlay');
+        return Boolean(o && !o.classList.contains('hidden'));
+      }
+
+      // Play now, or queue until the GOAL celebration finishes
+      function presentReplay(blob) {
+        if (goalIsShowing()) {
+          pendingReplayBlob = blob;
+          if (goalHeldForReplay) hideGoalAnimation(false, true);
+          return;
+        }
+        showReplay(blob);
+      }
 
       function setReplayStatus(text) {
         const el = document.getElementById('replay-status');
@@ -1154,10 +1186,12 @@
             const blob = new Blob(r.parts, { type: r.mime });
             replayIncoming = null;
             setReplayStatus('');
-            showReplay(blob);
+            presentReplay(blob);
           }
         } else if (data.type === 'REPLAY_STOP') {
           replayIncoming = null;
+          pendingReplayBlob = null;
+          if (goalHeldForReplay) hideGoalAnimation(false, true);
           setReplayStatus('');
           hideReplay();
         }
