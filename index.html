@@ -156,6 +156,8 @@
       #disp-footer { display: none !important; }
     }
 
+    #setup-details > summary::-webkit-details-marker { display: none; }
+
     /* Custom Scrollbar */
     ::-webkit-scrollbar { width: 8px; height: 8px; }
     ::-webkit-scrollbar-track { background: #0b1120; }
@@ -441,8 +443,34 @@
 
       </div>
 
-      <!-- Row 2: Soundtrack Studio & Multi-Display / Web Remote -->
-      <div class="grid grid-cols-1 gap-4 lg:grid-cols-12">
+      <!-- Instant Replay -->
+  <div class="rounded-2xl border border-fuchsia-500/30 bg-slate-900/80 p-4 shadow-xl space-y-2">
+    <div class="flex items-center justify-between gap-2">
+      <span class="text-xs font-bold text-slate-300">Instant Replay (to connected screens)</span>
+      <span id="replay-status" class="text-[10px] font-bold text-slate-400"></span>
+    </div>
+    <div class="flex flex-wrap items-center gap-2">
+      <label class="cursor-pointer rounded-lg bg-fuchsia-500/20 px-3 py-1.5 text-xs font-bold text-fuchsia-300 ring-1 ring-fuchsia-500/40 hover:bg-fuchsia-500/30">
+        Send Replay Clip
+        <input id="input-replay" type="file" accept="video/*" class="hidden" />
+      </label>
+      <button id="btn-stop-replay" type="button" class="rounded-lg bg-slate-800 px-3 py-1.5 text-xs font-bold text-white hover:bg-slate-700">
+        Stop Replay
+      </button>
+    </div>
+    <p class="text-[10px] leading-snug text-slate-500">Record or pick a short clip (5–15 sec). It plays muted, full screen on every connected scoreboard, then returns to the score.</p>
+  </div>
+
+      <!-- Setup & Settings (collapsible) -->
+      <details id="setup-details" class="group rounded-2xl border border-slate-800 bg-slate-950/60">
+        <summary class="flex cursor-pointer list-none items-center justify-between gap-3 px-4 py-3 select-none">
+          <span class="text-sm font-extrabold uppercase tracking-wider text-white">Setup &amp; Settings</span>
+          <span class="flex items-center gap-2">
+            <span id="setup-peer-status" class="rounded-full bg-slate-800 px-2 py-0.5 text-[10px] font-bold text-slate-400">Offline</span>
+            <span class="text-slate-400 transition-transform group-open:rotate-180">▾</span>
+          </span>
+        </summary>
+      <div class="grid grid-cols-1 gap-4 p-3 pt-0 sm:p-4 sm:pt-0 lg:grid-cols-12">
 
         <!-- SOUNDTRACK STUDIO -->
         <div class="lg:col-span-7 rounded-2xl border border-slate-800 bg-slate-900/80 p-4 sm:p-5 shadow-xl">
@@ -513,23 +541,6 @@
                 <a id="hosted-room-link" class="mt-1 block break-all font-semibold text-white underline" target="_blank" rel="noopener"></a>
               </div>
             </div>
-            <!-- Instant Replay -->
-            <div class="rounded-xl bg-slate-950/80 p-3 ring-1 ring-slate-800 space-y-2">
-              <div class="flex items-center justify-between gap-2">
-                <span class="text-xs font-bold text-slate-300">Instant Replay (to connected screens)</span>
-                <span id="replay-status" class="text-[10px] font-bold text-slate-400"></span>
-              </div>
-              <div class="flex flex-wrap items-center gap-2">
-                <label class="cursor-pointer rounded-lg bg-fuchsia-500/20 px-3 py-1.5 text-xs font-bold text-fuchsia-300 ring-1 ring-fuchsia-500/40 hover:bg-fuchsia-500/30">
-                  Send Replay Clip
-                  <input id="input-replay" type="file" accept="video/*" class="hidden" />
-                </label>
-                <button id="btn-stop-replay" type="button" class="rounded-lg bg-slate-800 px-3 py-1.5 text-xs font-bold text-white hover:bg-slate-700">
-                  Stop Replay
-                </button>
-              </div>
-              <p class="text-[10px] leading-snug text-slate-500">Record or pick a short clip (5–15 sec). It plays muted, full screen on every connected scoreboard, then returns to the score.</p>
-            </div>
           </div>
 
           <!-- Match Settings & Custom Club Logos -->
@@ -556,6 +567,7 @@
 
         </div>
       </div>
+      </details>
 
     </section>
 
@@ -1192,6 +1204,13 @@
         }
         if (pillText && isConnected) {
           pillText.textContent = text;
+        }
+        const mini = document.getElementById('setup-peer-status');
+        if (mini) {
+          mini.textContent = text;
+          mini.className = isConnected
+            ? 'rounded-full bg-emerald-500/20 px-2 py-0.5 text-[10px] font-bold text-emerald-300'
+            : 'rounded-full bg-slate-800 px-2 py-0.5 text-[10px] font-bold text-slate-400';
         }
       }
 
@@ -1887,6 +1906,11 @@
 
         // Web Remote Room Host / Join
         document.getElementById('btn-host-room').addEventListener('click', hostWebRoom);
+        const setupDetails = document.getElementById('setup-details');
+        try { if (localStorage.getItem('plha_setup_open') === '1') setupDetails.open = true; } catch (e) {}
+        setupDetails.addEventListener('toggle', () => {
+          try { localStorage.setItem('plha_setup_open', setupDetails.open ? '1' : '0'); } catch (e) {}
+        });
         document.getElementById('input-replay').addEventListener('change', (e) => {
           const f = e.target.files && e.target.files[0];
           sendReplay(f);
