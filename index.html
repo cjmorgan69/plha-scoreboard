@@ -447,7 +447,8 @@
                 </div>
               </div>
               <div id="hosted-room-info" class="hidden text-xs text-cyan-300">
-                Room Code: <strong id="hosted-room-code" class="font-scoreboard text-sm tracking-widest text-white"></strong> — Enter this code on your phone/laptop Control Panel.
+                Room Code: <strong id="hosted-room-code" class="font-scoreboard text-sm tracking-widest text-white"></strong> — Enter this code on other devices, or open this link on each scoreboard screen:
+                <a id="hosted-room-link" class="mt-1 block break-all font-semibold text-white underline" target="_blank" rel="noopener"></a>
               </div>
             </div>
           </div>
@@ -1103,6 +1104,12 @@
             setPeerStatus('Hosting ' + id, true);
             document.getElementById('hosted-room-info').classList.remove('hidden');
             document.getElementById('hosted-room-code').textContent = id;
+            const linkEl = document.getElementById('hosted-room-link');
+            if (linkEl) {
+              const url = location.origin + location.pathname + '?view=display&room=' + id;
+              linkEl.textContent = url;
+              linkEl.href = url;
+            }
             const hudRoom = document.getElementById('display-hud-room');
             if (hudRoom) {
               hudRoom.textContent = 'Room: ' + id;
@@ -1116,12 +1123,20 @@
               conn.send({ type: 'STATE_SYNC', state: state });
               showToast('Remote device connected!', 'emerald');
             });
+            conn.on('close', () => {
+              peerConnections = peerConnections.filter((c) => c !== conn);
+            });
             conn.on('data', (data) => {
+              // Relay to every other connected screen
+              peerConnections.forEach((c) => {
+                if (c !== conn && c.open) { try { c.send(data); } catch (e) {} }
+              });
               if (data && data.type === 'CLEAR_GOAL') {
                 hideGoalAnimation(false);
               } else if (data && data.type === 'STATE_SYNC' && data.state) {
                 state = Object.assign({}, state, data.state);
                 saveAndBroadcast(true);
+                if (bc) { try { bc.postMessage({ type: 'STATE_SYNC', state: state }); } catch (e) {} }
                 renderAll();
                 if (state.lastEvent) handleEventEffects(state.lastEvent);
               }
@@ -1155,13 +1170,14 @@
               peerConnections = [conn];
               setPeerStatus('Connected: ' + roomCode.toUpperCase(), true);
               showToast('Connected to ' + roomCode.toUpperCase(), 'emerald');
-              conn.send({ type: 'STATE_SYNC', state: state });
+              // Host sends the live game on connect; joiners never push their old local state
             });
             conn.on('data', (data) => {
               if (data && data.type === 'CLEAR_GOAL') {
                 hideGoalAnimation(false);
               } else if (data && data.type === 'STATE_SYNC' && data.state) {
                 state = Object.assign({}, state, data.state);
+                saveAndBroadcast(true);
                 renderAll();
                 if (state.lastEvent) handleEventEffects(state.lastEvent);
               }
@@ -1709,6 +1725,12 @@
         renderViewMode();
         renderAll();
         startClockTicker();
+        const roomParam = new URLSearchParams(window.location.search).get('room');
+        if (roomParam) {
+          const roomInput = document.getElementById('input-room-code');
+          if (roomInput) roomInput.value = roomParam.toUpperCase();
+          joinWebRoom(roomParam);
+        }
         if (typeof lucide !== 'undefined' && lucide.createIcons) {
           lucide.createIcons();
         }
