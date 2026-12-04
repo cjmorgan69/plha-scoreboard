@@ -2,7 +2,11 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="PLHA Score" />
   <title>PLHA Scoreboard — Port Lincoln Hockey Association</title>
   <script src="https://cdn.tailwindcss.com/3.4.17"></script>
   <script src="https://cdn.jsdelivr.net/npm/canvas-confetti@1.9.3/dist/confetti.browser.min.js"></script>
@@ -101,6 +105,31 @@
     .display-only-hud:focus-within {
       opacity: 1;
     }
+
+    /* Display mode: fill the whole screen of whatever device it's on */
+    body.display-mode { overflow: hidden; background: #000; }
+    body.display-mode #main-container { padding: 0 !important; display: block !important; }
+    body.display-mode #scoreboard-stage {
+      width: 100vw !important;
+      height: 100vh !important;
+      height: 100dvh !important;
+      max-width: none !important;
+      max-height: none !important;
+      aspect-ratio: auto !important;
+      border-radius: 0 !important;
+      border: 0 !important;
+      container-type: size;
+      padding: max(env(safe-area-inset-top), 2.5vh) max(env(safe-area-inset-right), 2.5vw) max(env(safe-area-inset-bottom), 2.5vh) max(env(safe-area-inset-left), 2.5vw) !important;
+    }
+    body.display-mode #disp-home-score,
+    body.display-mode #disp-away-score { font-size: min(30cqh, 15cqw) !important; }
+    body.display-mode #disp-home-name,
+    body.display-mode #disp-away-name { font-size: min(6.5cqh, 3.6cqw) !important; }
+    body.display-mode #disp-home-logo,
+    body.display-mode #disp-away-logo { width: min(20cqh, 13cqw) !important; height: min(20cqh, 13cqw) !important; }
+    body.display-mode #disp-clock { font-size: min(11cqh, 6.5cqw) !important; }
+    body.display-mode #disp-quarter { font-size: min(8.5cqh, 5cqw) !important; }
+    body.display-mode #disp-plha-logo { width: min(11cqh, 7cqw) !important; height: min(11cqh, 7cqw) !important; }
 
     /* Custom Scrollbar */
     ::-webkit-scrollbar { width: 8px; height: 8px; }
@@ -969,7 +998,24 @@
         handleEventEffects(state.lastEvent);
       }
 
+      const SHORT_CORNER_SECONDS = 20;
+      let shortCornerTimer = null;
+      let scSeenEndsAt = null;
+      let scLocalTimer = null;
+      let scSeenAt = 0;
+
+      function clearShortCorner() {
+        clearTimeout(shortCornerTimer);
+        if (!state.shortCornerActive) return;
+        state.shortCornerActive = false;
+        state.shortCornerTeam = null;
+        state.shortCornerEndsAt = null;
+        saveAndBroadcast();
+        renderAll();
+      }
+
       function triggerShortCorner(sideOrToggle) {
+        clearTimeout(shortCornerTimer);
         if (sideOrToggle === 'toggle') {
           state.shortCornerActive = !state.shortCornerActive;
           state.shortCornerTeam = null;
@@ -984,6 +1030,8 @@
         }
 
         if (state.shortCornerActive) {
+          state.shortCornerEndsAt = Date.now() + SHORT_CORNER_SECONDS * 1000;
+          shortCornerTimer = setTimeout(clearShortCorner, SHORT_CORNER_SECONDS * 1000);
           const eventId = 'sc_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6);
           state.lastEvent = { id: eventId, type: 'short_corner', side: state.shortCornerTeam };
           saveAndBroadcast();
@@ -1384,6 +1432,7 @@
           }
         });
 
+        document.body.classList.toggle('display-mode', viewMode === 'display');
         if (viewMode === 'display') {
           topbar.classList.add('hidden');
           ctrlWrap.classList.add('hidden');
@@ -1435,7 +1484,20 @@
         // Short Corner Overlay
         const scOverlay = document.getElementById('short-corner-overlay');
         const scLabel = document.getElementById('short-corner-team-label');
-        if (state.shortCornerActive) {
+        // Each screen times the short corner itself (from when it first saw it), so it
+        // clears after the set time even if the controller goes quiet. Old or untimed
+        // short corners (e.g. left on from an earlier session) don't show at all.
+        if (state.shortCornerActive && state.shortCornerEndsAt && state.shortCornerEndsAt !== scSeenEndsAt) {
+          scSeenEndsAt = state.shortCornerEndsAt;
+          scSeenAt = Date.now();
+          clearTimeout(scLocalTimer);
+          scLocalTimer = setTimeout(renderAll, SHORT_CORNER_SECONDS * 1000 + 300);
+        }
+        const scShow = state.shortCornerActive &&
+          Boolean(state.shortCornerEndsAt) &&
+          Date.now() < state.shortCornerEndsAt + 60000 &&
+          Date.now() < scSeenAt + SHORT_CORNER_SECONDS * 1000;
+        if (scShow) {
           scOverlay.classList.remove('hidden');
           scOverlay.classList.add('flex');
           if (state.shortCornerTeam === 'home') {
