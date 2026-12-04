@@ -1182,7 +1182,9 @@
         }
       }
 
-      function hideGoalAnimation(broadcastClear, force) {
+      function hideGoalAnimation(broadcastClear, force, forReplay) {
+        // Anything other than cutting away to a replay means the anthem/celebration is over
+        if (!forReplay) goalAnthemActive = false;
         // If a replay clip is still arriving, hold the GOAL screen (max 25s) and cut straight to the clip
         if (!force && replayIncoming && goalIsShowing()) {
           if (!goalHeldForReplay) {
@@ -1232,8 +1234,12 @@
       }
 
       let goalShownAt = 0;
+      let goalEndsAt = 0;          // latest time this screen will wait for the anthem to finish
+      let goalAnthemActive = false; // true from GOAL until the anthem ends (CLEAR_GOAL)
       function showGoalAnimation(club, durationMs) {
         goalShownAt = Date.now();
+        goalEndsAt = goalShownAt + (durationMs || 4500);
+        goalAnthemActive = true;
         const overlay = document.getElementById('goal-overlay');
         const logo = document.getElementById('goal-team-logo');
         const teamName = document.getElementById('goal-team-name');
@@ -1342,7 +1348,7 @@
           clearTimeout(replayCutTimer);
           const wait = Math.max(0, MIN_GOAL_SCREEN_MS - (Date.now() - goalShownAt));
           replayCutTimer = setTimeout(() => {
-            if (pendingReplayBlob && goalIsShowing()) hideGoalAnimation(false, true);
+            if (pendingReplayBlob && goalIsShowing()) hideGoalAnimation(false, true, true);
           }, wait);
           return;
         }
@@ -1495,6 +1501,20 @@
         if (!file) return;
         if (side === 'home' || side === 'away') triggerGoal(side); // goal shows first, clip queues behind it
         sendReplay(file);
+      }
+
+      // When a clip ends: if the anthem is still going, go back to the GOAL screen until it finishes
+      function finishReplay() {
+        hideReplay();
+        if (goalAnthemActive && Date.now() < goalEndsAt - 500) {
+          const overlay = document.getElementById('goal-overlay');
+          if (overlay) {
+            overlay.classList.remove('hidden');
+            overlay.classList.add('flex');
+          }
+          clearTimeout(goalTimeout);
+          goalTimeout = setTimeout(() => hideGoalAnimation(false), Math.max(1000, goalEndsAt - Date.now()));
+        }
       }
 
       function stopReplayEverywhere() {
@@ -2315,7 +2335,7 @@
         document.getElementById('rc-away').addEventListener('click', () => chooseReplay('away'));
         document.getElementById('rc-only').addEventListener('click', () => chooseReplay(null));
         document.getElementById('rc-cancel').addEventListener('click', () => { pendingReplayFile = null; closeReplayChoice(); });
-        document.getElementById('replay-video').addEventListener('ended', () => setTimeout(hideReplay, 600));
+        document.getElementById('replay-video').addEventListener('ended', () => setTimeout(finishReplay, 600));
         document.getElementById('replay-overlay').addEventListener('click', hideReplay);
         document.getElementById('btn-join-room').addEventListener('click', () => {
           joinWebRoom(document.getElementById('input-room-code').value);
