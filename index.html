@@ -530,6 +530,10 @@
       <span id="replay-status" class="text-[10px] font-bold text-slate-400"></span>
     </div>
     <div class="flex flex-wrap items-center gap-2">
+      <label class="cursor-pointer rounded-lg bg-rose-500/20 px-3 py-1.5 text-xs font-bold text-rose-300 ring-1 ring-rose-500/40 hover:bg-rose-500/30">
+        ● Record Replay
+        <input id="input-replay-record" type="file" accept="video/*" capture="environment" class="hidden" />
+      </label>
       <label class="cursor-pointer rounded-lg bg-fuchsia-500/20 px-3 py-1.5 text-xs font-bold text-fuchsia-300 ring-1 ring-fuchsia-500/40 hover:bg-fuchsia-500/30">
         Send Replay Clip
         <input id="input-replay" type="file" accept="video/*" class="hidden" />
@@ -538,7 +542,7 @@
         Stop Replay
       </button>
     </div>
-    <p class="text-[10px] leading-snug text-slate-500">Record or pick a short clip (5–15 sec). It plays muted, full screen on every connected scoreboard, then returns to the score.</p>
+    <p class="text-[10px] leading-snug text-slate-500">Record Replay opens the camera; Send Replay Clip picks from your photos. Only the last 10 seconds of a clip are shown, so shorter recordings also send faster.</p>
   </div>
 
       <!-- Setup & Settings (collapsible) -->
@@ -1304,6 +1308,7 @@
 
       // ---------- Instant Replay ----------
       const REPLAY_CHUNK = 64 * 1024;
+      const REPLAY_MAX_SECONDS = 10; // only the last 10 seconds of any clip are shown
       let replayIncoming = null;
       let replayUrl = null;
       let replaySending = false;
@@ -1338,6 +1343,12 @@
         replayUrl = URL.createObjectURL(blob);
         video.muted = true;
         video.src = replayUrl;
+        video.addEventListener('loadedmetadata', () => {
+          const d = video.duration;
+          if (isFinite(d) && d > REPLAY_MAX_SECONDS) {
+            try { video.currentTime = d - REPLAY_MAX_SECONDS; } catch (e) {}
+          }
+        }, { once: true });
         try { video.load(); } catch (e) {}
 
         // Swipe the "INSTANT REPLAY" banner across, reveal the clip behind it mid-swipe
@@ -2237,6 +2248,11 @@
         document.getElementById('qr-modal-close').addEventListener('click', () => setQrModal(false));
         document.getElementById('qr-modal').addEventListener('click', (e) => { if (e.target.id === 'qr-modal') setQrModal(false); });
         document.getElementById('input-replay').addEventListener('change', (e) => {
+          const f = e.target.files && e.target.files[0];
+          sendReplay(f);
+          e.target.value = '';
+        });
+        document.getElementById('input-replay-record').addEventListener('change', (e) => {
           const f = e.target.files && e.target.files[0];
           sendReplay(f);
           e.target.value = '';
