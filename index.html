@@ -284,6 +284,19 @@
     <p class="max-w-sm text-xs leading-relaxed text-slate-500">Clips go to the scoreboards and wait. They play after the next goal is added on the scorer's phone, or when the scorer taps Play. Only the last 10 seconds are shown.</p>
   </section>
 
+  <!-- Floating "camera clip ready" badge (controller only) -->
+  <div id="armed-badge" class="fixed inset-x-0 z-[90] hidden justify-center px-3" style="bottom: max(env(safe-area-inset-bottom), 0.75rem);">
+    <div class="flex w-full max-w-md items-center gap-2 rounded-2xl bg-cyan-500 p-2 pl-4 text-slate-950 shadow-2xl shadow-cyan-900/60 ring-2 ring-cyan-200 animate-pulse">
+      <span class="text-xl">📹</span>
+      <div class="min-w-0 flex-1 leading-tight">
+        <div class="text-sm font-black uppercase">Camera replay ready</div>
+        <div class="text-[11px] font-bold opacity-80">Add a goal to play it, or tap Play · <span id="armed-countdown">90</span>s</div>
+      </div>
+      <button id="armed-play" type="button" class="rounded-xl bg-slate-950 px-4 py-3 text-sm font-black uppercase text-cyan-300">▶ Play</button>
+      <button id="armed-dismiss" type="button" title="Discard clip" class="rounded-xl px-2 py-3 text-lg font-black">✕</button>
+    </div>
+  </div>
+
   <div id="replay-choice" class="fixed inset-0 z-[100] hidden flex-col items-center justify-end bg-slate-950/80 p-4 sm:justify-center">
     <div class="w-full max-w-md space-y-2.5 rounded-2xl border border-slate-700 bg-slate-900 p-4 shadow-2xl">
       <div class="text-center text-sm font-extrabold uppercase tracking-widest text-amber-400">Replay ready — who scored?</div>
@@ -1467,6 +1480,9 @@
             if (r.hold && !(goalAnthemActive && goalIsShowing())) armReplay(blob);
             else presentReplay(blob);
           }
+        } else if (data.type === 'REPLAY_DISCARD') {
+          disarmReplay();
+          setReplayStatus('');
         } else if (data.type === 'REPLAY_PLAY') {
           playArmedReplay();
         } else if (data.type === 'REPLAY_STOP') {
@@ -1564,15 +1580,33 @@
       // Clips from a camera operator wait here until a goal is added or the scorer taps Play
       const ARMED_REPLAY_MAX_AGE_MS = 90000;
       let armedReplay = null; // { blob, at }
+      let armedTicker = null;
+      function renderArmedBadge() {
+        const badge = document.getElementById('armed-badge');
+        if (!badge) return;
+        const showIt = armedReplay && !CAMERA_MODE && !DISPLAY_LOCKED && viewMode !== 'display';
+        const left = armedReplay ? Math.ceil((ARMED_REPLAY_MAX_AGE_MS - (Date.now() - armedReplay.at)) / 1000) : 0;
+        if (armedReplay && left <= 0) { disarmReplay(); setReplayStatus(''); return; }
+        badge.classList.toggle('hidden', !showIt);
+        badge.classList.toggle('flex', Boolean(showIt));
+        const cd = document.getElementById('armed-countdown');
+        if (cd) cd.textContent = String(Math.max(0, left));
+      }
       function armReplay(blob) {
         armedReplay = { blob: blob, at: Date.now() };
+        clearInterval(armedTicker);
+        armedTicker = setInterval(renderArmedBadge, 1000);
+        renderArmedBadge();
+        try { if (navigator.vibrate) navigator.vibrate([120, 60, 120]); } catch (e) {}
         const btn = document.getElementById('btn-play-armed');
         if (btn) btn.classList.remove('hidden');
         setReplayStatus('📹 Camera replay ready');
-        if (!CAMERA_MODE && !DISPLAY_LOCKED) showToast('Camera replay ready: add the goal, or tap Play Camera Replay', 'cyan');
       }
       function disarmReplay() {
         armedReplay = null;
+        clearInterval(armedTicker);
+        const badge = document.getElementById('armed-badge');
+        if (badge) { badge.classList.add('hidden'); badge.classList.remove('flex'); }
         const btn = document.getElementById('btn-play-armed');
         if (btn) btn.classList.add('hidden');
       }
@@ -2425,6 +2459,12 @@
         });
         document.getElementById('cam-stop').addEventListener('click', stopReplayEverywhere);
         document.getElementById('btn-play-armed').addEventListener('click', playArmedEverywhere);
+        document.getElementById('armed-play').addEventListener('click', playArmedEverywhere);
+        document.getElementById('armed-dismiss').addEventListener('click', () => {
+          broadcastToPeers({ type: 'REPLAY_DISCARD' });
+          disarmReplay();
+          setReplayStatus('');
+        });
         document.getElementById('qr-modal-close').addEventListener('click', () => setQrModal(false));
         document.getElementById('qr-modal').addEventListener('click', (e) => { if (e.target.id === 'qr-modal') setQrModal(false); });
         document.getElementById('input-replay').addEventListener('change', (e) => {
