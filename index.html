@@ -1231,7 +1231,9 @@
         }
       }
 
+      let goalShownAt = 0;
       function showGoalAnimation(club, durationMs) {
+        goalShownAt = Date.now();
         const overlay = document.getElementById('goal-overlay');
         const logo = document.getElementById('goal-team-logo');
         const teamName = document.getElementById('goal-team-name');
@@ -1330,11 +1332,18 @@
         return Boolean(o && !o.classList.contains('hidden'));
       }
 
-      // Play now, or queue until the GOAL celebration finishes
+      // If the clip is ready while the GOAL screen is up, give the celebration a few
+      // seconds, then cut to the replay. The goal anthem keeps playing over the clip.
+      const MIN_GOAL_SCREEN_MS = 4000;
+      let replayCutTimer = null;
       function presentReplay(blob) {
         if (goalIsShowing()) {
           pendingReplayBlob = blob;
-          if (goalHeldForReplay) hideGoalAnimation(false, true);
+          clearTimeout(replayCutTimer);
+          const wait = Math.max(0, MIN_GOAL_SCREEN_MS - (Date.now() - goalShownAt));
+          replayCutTimer = setTimeout(() => {
+            if (pendingReplayBlob && goalIsShowing()) hideGoalAnimation(false, true);
+          }, wait);
           return;
         }
         showReplay(blob);
