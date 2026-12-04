@@ -250,6 +250,14 @@
         </div>
 
         <!-- EXPLOSIVE GOAL OVERLAY -->
+        <!-- Instant Replay Overlay -->
+        <div id="replay-overlay" class="absolute inset-0 z-40 hidden items-center justify-center bg-black">
+          <video id="replay-video" class="h-full w-full object-contain" playsinline webkit-playsinline muted preload="auto"></video>
+          <div class="pointer-events-none absolute left-4 top-4 flex items-center gap-2 rounded-lg bg-rose-600 px-3 py-1 font-scoreboard text-lg font-bold tracking-widest text-white shadow-lg sm:text-2xl">
+            <span class="h-2.5 w-2.5 animate-pulse rounded-full bg-white"></span>REPLAY
+          </div>
+        </div>
+
         <div id="goal-overlay" class="pointer-events-none absolute inset-0 z-30 hidden items-center justify-center bg-black/80 backdrop-blur-sm">
           <div id="goal-shockwave-1" class="animate-shockwave absolute h-56 w-56 sm:h-80 sm:w-80 rounded-full border-amber-400"></div>
           <div id="goal-shockwave-2" class="animate-shockwave absolute h-56 w-56 sm:h-80 sm:w-80 rounded-full border-white" style="animation-delay: 0.35s;"></div>
@@ -450,6 +458,23 @@
                 Room Code: <strong id="hosted-room-code" class="font-scoreboard text-sm tracking-widest text-white"></strong> — Enter this code on other devices, or open this link on each scoreboard screen:
                 <a id="hosted-room-link" class="mt-1 block break-all font-semibold text-white underline" target="_blank" rel="noopener"></a>
               </div>
+            </div>
+            <!-- Instant Replay -->
+            <div class="rounded-xl bg-slate-950/80 p-3 ring-1 ring-slate-800 space-y-2">
+              <div class="flex items-center justify-between gap-2">
+                <span class="text-xs font-bold text-slate-300">Instant Replay (to connected screens)</span>
+                <span id="replay-status" class="text-[10px] font-bold text-slate-400"></span>
+              </div>
+              <div class="flex flex-wrap items-center gap-2">
+                <label class="cursor-pointer rounded-lg bg-fuchsia-500/20 px-3 py-1.5 text-xs font-bold text-fuchsia-300 ring-1 ring-fuchsia-500/40 hover:bg-fuchsia-500/30">
+                  Send Replay Clip
+                  <input id="input-replay" type="file" accept="video/*" class="hidden" />
+                </label>
+                <button id="btn-stop-replay" type="button" class="rounded-lg bg-slate-800 px-3 py-1.5 text-xs font-bold text-white hover:bg-slate-700">
+                  Stop Replay
+                </button>
+              </div>
+              <p class="text-[10px] leading-snug text-slate-500">Record or pick a short clip (5–15 sec). It plays muted, full screen on every connected scoreboard, then returns to the score.</p>
             </div>
           </div>
 
@@ -1082,6 +1107,103 @@
         }
       }
 
+      // ---------- Instant Replay ----------
+      const REPLAY_CHUNK = 64 * 1024;
+      let replayIncoming = null;
+      let replayUrl = null;
+      let replaySending = false;
+
+      function setReplayStatus(text) {
+        const el = document.getElementById('replay-status');
+        if (el) el.textContent = text || '';
+      }
+
+      function showReplay(blob) {
+        const overlay = document.getElementById('replay-overlay');
+        const video = document.getElementById('replay-video');
+        if (!overlay || !video) return;
+        if (replayUrl) URL.revokeObjectURL(replayUrl);
+        replayUrl = URL.createObjectURL(blob);
+        video.muted = true;
+        video.src = replayUrl;
+        overlay.classList.remove('hidden');
+        overlay.classList.add('flex');
+        const p = video.play();
+        if (p && p.catch) p.catch(() => {});
+      }
+
+      function hideReplay() {
+        const overlay = document.getElementById('replay-overlay');
+        const video = document.getElementById('replay-video');
+        if (video) { try { video.pause(); } catch (e) {} video.removeAttribute('src'); video.load(); }
+        if (overlay) { overlay.classList.add('hidden'); overlay.classList.remove('flex'); }
+        if (replayUrl) { URL.revokeObjectURL(replayUrl); replayUrl = null; }
+      }
+
+      function handleReplayMessage(data) {
+        if (!data || typeof data.type !== 'string' || data.type.indexOf('REPLAY_') !== 0) return false;
+        if (data.type === 'REPLAY_START') {
+          replayIncoming = { id: data.id, n: data.n, mime: data.mime || 'video/mp4', parts: new Array(data.n), got: 0 };
+          setReplayStatus('Receiving replay… 0%');
+        } else if (data.type === 'REPLAY_CHUNK') {
+          const r = replayIncoming;
+          if (!r || r.id !== data.id) return true;
+          if (!r.parts[data.i]) { r.parts[data.i] = data.data; r.got++; }
+          if (r.got % 16 === 0) setReplayStatus('Receiving replay… ' + Math.round((r.got / r.n) * 100) + '%');
+          if (r.got === r.n) {
+            const blob = new Blob(r.parts, { type: r.mime });
+            replayIncoming = null;
+            setReplayStatus('');
+            showReplay(blob);
+          }
+        } else if (data.type === 'REPLAY_STOP') {
+          replayIncoming = null;
+          setReplayStatus('');
+          hideReplay();
+        }
+        return true;
+      }
+
+      async function sendReplay(file) {
+        if (!file) return;
+        if (!peerConnections.some((c) => c && c.open)) {
+          showToast('Connect a scoreboard first (Host Room Code)', 'amber');
+          return;
+        }
+        if (file.size > 80 * 1024 * 1024) {
+          showToast('Clip too large — keep replays under about 15 seconds', 'rose');
+          return;
+        }
+        replaySending = true;
+        const id = Date.now().toString(36);
+        const buf = await file.arrayBuffer();
+        const n = Math.ceil(buf.byteLength / REPLAY_CHUNK);
+        broadcastToPeers({ type: 'REPLAY_START', id: id, n: n, mime: file.type || 'video/mp4' });
+        setReplayStatus('Sending replay… 0%');
+        for (let i = 0; i < n; i++) {
+          if (!replaySending) return;
+          const chunk = buf.slice(i * REPLAY_CHUNK, (i + 1) * REPLAY_CHUNK);
+          for (const c of peerConnections) {
+            if (!c || !c.open) continue;
+            while (c.open && ((c.dataChannel && c.dataChannel.bufferedAmount > 1024 * 1024) || (c.bufferSize || 0) > 8)) {
+              await new Promise((res) => setTimeout(res, 25));
+            }
+            try { c.send({ type: 'REPLAY_CHUNK', id: id, i: i, data: chunk }); } catch (e) {}
+          }
+          if (i % 16 === 0 || i === n - 1) setReplayStatus('Sending replay… ' + Math.round(((i + 1) / n) * 100) + '%');
+        }
+        replaySending = false;
+        setReplayStatus('Replay sent ✓');
+        showToast('Replay sent to scoreboard', 'emerald');
+      }
+
+      function stopReplayEverywhere() {
+        replaySending = false;
+        broadcastToPeers({ type: 'REPLAY_STOP' });
+        hideReplay();
+        setReplayStatus('');
+      }
+
       function broadcastToPeers(msg) {
         peerConnections.forEach((conn) => {
           if (conn && conn.open) {
@@ -1131,6 +1253,7 @@
               peerConnections.forEach((c) => {
                 if (c !== conn && c.open) { try { c.send(data); } catch (e) {} }
               });
+              if (handleReplayMessage(data)) return;
               if (data && data.type === 'CLEAR_GOAL') {
                 hideGoalAnimation(false);
               } else if (data && data.type === 'STATE_SYNC' && data.state) {
@@ -1173,6 +1296,7 @@
               // Host sends the live game on connect; joiners never push their old local state
             });
             conn.on('data', (data) => {
+              if (handleReplayMessage(data)) return;
               if (data && data.type === 'CLEAR_GOAL') {
                 hideGoalAnimation(false);
               } else if (data && data.type === 'STATE_SYNC' && data.state) {
@@ -1642,6 +1766,14 @@
 
         // Web Remote Room Host / Join
         document.getElementById('btn-host-room').addEventListener('click', hostWebRoom);
+        document.getElementById('input-replay').addEventListener('change', (e) => {
+          const f = e.target.files && e.target.files[0];
+          sendReplay(f);
+          e.target.value = '';
+        });
+        document.getElementById('btn-stop-replay').addEventListener('click', stopReplayEverywhere);
+        document.getElementById('replay-video').addEventListener('ended', () => setTimeout(hideReplay, 600));
+        document.getElementById('replay-overlay').addEventListener('click', hideReplay);
         document.getElementById('btn-join-room').addEventListener('click', () => {
           joinWebRoom(document.getElementById('input-room-code').value);
         });
