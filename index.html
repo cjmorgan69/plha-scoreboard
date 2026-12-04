@@ -266,6 +266,16 @@
   </header>
 
   <!-- Main Workspace -->
+  <div id="replay-choice" class="fixed inset-0 z-[100] hidden flex-col items-center justify-end bg-slate-950/80 p-4 sm:justify-center">
+    <div class="w-full max-w-md space-y-2.5 rounded-2xl border border-slate-700 bg-slate-900 p-4 shadow-2xl">
+      <div class="text-center text-sm font-extrabold uppercase tracking-widest text-amber-400">Replay ready — who scored?</div>
+      <button id="rc-home" type="button" class="w-full rounded-xl bg-amber-500 py-4 text-base font-black uppercase tracking-wide text-slate-950">Home Goal + Replay</button>
+      <button id="rc-away" type="button" class="w-full rounded-xl bg-red-500 py-4 text-base font-black uppercase tracking-wide text-white">Away Goal + Replay</button>
+      <button id="rc-only" type="button" class="w-full rounded-xl bg-slate-700 py-3 text-sm font-bold uppercase tracking-wide text-white">Replay Only (no goal)</button>
+      <button id="rc-cancel" type="button" class="w-full rounded-xl py-2.5 text-sm font-semibold text-slate-400">Cancel</button>
+    </div>
+  </div>
+
   <div id="qr-modal" class="fixed inset-0 z-[100] hidden flex-col items-center justify-center gap-4 bg-slate-950/95 p-6 text-center">
     <div class="text-sm font-extrabold uppercase tracking-widest text-amber-400">Scan to open the scoreboard</div>
     <div class="rounded-2xl bg-white p-4"><div id="room-qr-large" class="h-[min(70vw,60vh)] w-[min(70vw,60vh)] [&>svg]:h-full [&>svg]:w-full"></div></div>
@@ -542,7 +552,7 @@
         Stop Replay
       </button>
     </div>
-    <p class="text-[10px] leading-snug text-slate-500">Record Replay opens the camera; Send Replay Clip picks from your photos. Only the last 10 seconds of a clip are shown, so shorter recordings also send faster.</p>
+    <p class="text-[10px] leading-snug text-slate-500">Record or pick a clip, then tap who scored — the goal and replay go together. Only the last 10 seconds are shown; shorter recordings send faster.</p>
   </div>
 
       <!-- Setup & Settings (collapsible) -->
@@ -1444,6 +1454,40 @@
         showToast('Replay sent to scoreboard', 'emerald');
       }
 
+      // After a clip is chosen/recorded: one tap adds the goal (if any) and sends the replay
+      let pendingReplayFile = null;
+
+      function openReplayChoice(file) {
+        if (!file) return;
+        if (!peerConnections.some((c) => c && c.open)) {
+          showToast('Connect a scoreboard first (Host Room Code)', 'amber');
+          return;
+        }
+        pendingReplayFile = file;
+        const home = DEFAULT_CLUBS[state.homeClub];
+        const away = DEFAULT_CLUBS[state.awayClub];
+        document.getElementById('rc-home').textContent = (home ? home.name : 'Home') + ' Goal + Replay';
+        document.getElementById('rc-away').textContent = (away ? away.name : 'Away') + ' Goal + Replay';
+        const m = document.getElementById('replay-choice');
+        m.classList.remove('hidden');
+        m.classList.add('flex');
+      }
+
+      function closeReplayChoice() {
+        const m = document.getElementById('replay-choice');
+        m.classList.add('hidden');
+        m.classList.remove('flex');
+      }
+
+      function chooseReplay(side) {
+        const file = pendingReplayFile;
+        pendingReplayFile = null;
+        closeReplayChoice();
+        if (!file) return;
+        if (side === 'home' || side === 'away') triggerGoal(side); // goal shows first, clip queues behind it
+        sendReplay(file);
+      }
+
       function stopReplayEverywhere() {
         replaySending = false;
         broadcastToPeers({ type: 'REPLAY_STOP' });
@@ -2249,15 +2293,19 @@
         document.getElementById('qr-modal').addEventListener('click', (e) => { if (e.target.id === 'qr-modal') setQrModal(false); });
         document.getElementById('input-replay').addEventListener('change', (e) => {
           const f = e.target.files && e.target.files[0];
-          sendReplay(f);
+          openReplayChoice(f);
           e.target.value = '';
         });
         document.getElementById('input-replay-record').addEventListener('change', (e) => {
           const f = e.target.files && e.target.files[0];
-          sendReplay(f);
+          openReplayChoice(f);
           e.target.value = '';
         });
         document.getElementById('btn-stop-replay').addEventListener('click', stopReplayEverywhere);
+        document.getElementById('rc-home').addEventListener('click', () => chooseReplay('home'));
+        document.getElementById('rc-away').addEventListener('click', () => chooseReplay('away'));
+        document.getElementById('rc-only').addEventListener('click', () => chooseReplay(null));
+        document.getElementById('rc-cancel').addEventListener('click', () => { pendingReplayFile = null; closeReplayChoice(); });
         document.getElementById('replay-video').addEventListener('ended', () => setTimeout(hideReplay, 600));
         document.getElementById('replay-overlay').addEventListener('click', hideReplay);
         document.getElementById('btn-join-room').addEventListener('click', () => {
