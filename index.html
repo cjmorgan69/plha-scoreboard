@@ -728,6 +728,8 @@
       };
 
       let state = loadState();
+      // Screens opened with the scoreboard link (?view=display) are locked to display only
+      const DISPLAY_LOCKED = new URLSearchParams(window.location.search).get('view') === 'display';
       let viewMode = detectInitialView(); // 'split' | 'display' | 'control'
       let clockInterval = null;
       let goalTimeout = null;
@@ -764,7 +766,7 @@
         try {
           localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
         } catch (e) {}
-        if (!skipBroadcast) {
+        if (!skipBroadcast && !DISPLAY_LOCKED) {
           if (bc) {
             try { bc.postMessage({ type: 'STATE_SYNC', state: state }); } catch (e) {}
           }
@@ -1692,6 +1694,7 @@
       }
 
       function renderViewMode() {
+        if (DISPLAY_LOCKED) viewMode = 'display';
         const topbar = document.getElementById('app-topbar');
         const main = document.getElementById('main-container');
         const dispWrap = document.getElementById('display-wrapper');
@@ -1716,7 +1719,7 @@
           main.className = 'flex min-h-screen w-full items-center justify-center bg-black p-0 sm:p-2';
           stage.classList.remove('rounded-2xl', 'border');
           stage.classList.add('max-h-screen', 'max-w-[177.78vh]');
-          exitBtn.classList.remove('hidden');
+          exitBtn.classList.toggle('hidden', DISPLAY_LOCKED);
         } else if (viewMode === 'control') {
           topbar.classList.remove('hidden');
           dispWrap.classList.add('hidden');
@@ -1946,10 +1949,10 @@
 
       function bindEvents() {
         // View Mode Switchers
-        document.getElementById('mode-btn-split').addEventListener('click', () => { viewMode = 'split'; renderViewMode(); });
-        document.getElementById('mode-btn-control').addEventListener('click', () => { viewMode = 'control'; renderViewMode(); });
-        document.getElementById('mode-btn-display').addEventListener('click', () => { viewMode = 'display'; renderViewMode(); });
-        document.getElementById('display-exit-btn').addEventListener('click', () => { viewMode = 'split'; renderViewMode(); });
+        document.getElementById('mode-btn-split').addEventListener('click', () => { if (DISPLAY_LOCKED) return; viewMode = 'split'; renderViewMode(); });
+        document.getElementById('mode-btn-control').addEventListener('click', () => { if (DISPLAY_LOCKED) return; viewMode = 'control'; renderViewMode(); });
+        document.getElementById('mode-btn-display').addEventListener('click', () => { if (DISPLAY_LOCKED) return; viewMode = 'display'; renderViewMode(); });
+        document.getElementById('display-exit-btn').addEventListener('click', () => { if (DISPLAY_LOCKED) return; viewMode = 'split'; renderViewMode(); });
 
         document.getElementById('popout-display-btn').addEventListener('click', () => openPopoutWindow('display'));
         document.getElementById('btn-launch-display').addEventListener('click', () => openPopoutWindow('display'));
@@ -2187,6 +2190,7 @@
 
         // Keyboard Shortcuts
         document.addEventListener('keydown', (e) => {
+          if (DISPLAY_LOCKED) return;
           if (['INPUT', 'SELECT', 'TEXTAREA'].includes(e.target.tagName)) return;
           if (e.key === 'h' || e.key === 'H') triggerGoal('home');
           else if (e.key === 'a' || e.key === 'A') triggerGoal('away');
