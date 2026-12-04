@@ -266,6 +266,24 @@
   </header>
 
   <!-- Main Workspace -->
+  <!-- Camera operator page (?view=camera) -->
+  <section id="camera-panel" class="hidden min-h-screen flex-col items-center justify-center gap-5 p-6 text-center" style="padding-top: max(env(safe-area-inset-top), 1.5rem);">
+    <div class="text-xs font-extrabold uppercase tracking-[0.25em] text-amber-400">PLHA Replay Camera</div>
+    <div id="cam-peer-status" class="rounded-full bg-slate-800 px-3 py-1 text-xs font-bold text-slate-300">Connecting…</div>
+    <label class="flex w-full max-w-sm cursor-pointer flex-col items-center gap-1 rounded-3xl bg-rose-600 py-10 text-white shadow-2xl shadow-rose-900/50 active:scale-[0.98]">
+      <span class="text-5xl leading-none">●</span>
+      <span class="text-2xl font-black uppercase tracking-wide">Record Replay</span>
+      <input id="cam-record" type="file" accept="video/*" capture="environment" class="hidden" />
+    </label>
+    <label class="w-full max-w-sm cursor-pointer rounded-2xl bg-slate-800 py-4 text-base font-bold text-white ring-1 ring-slate-700">
+      Send Clip from Photos
+      <input id="cam-pick" type="file" accept="video/*" class="hidden" />
+    </label>
+    <div id="cam-status" class="min-h-[1.5rem] text-sm font-bold text-slate-300"></div>
+    <button id="cam-stop" type="button" class="rounded-xl bg-slate-900 px-5 py-2.5 text-sm font-bold text-slate-300 ring-1 ring-slate-700">Stop Replay on Screens</button>
+    <p class="max-w-sm text-xs leading-relaxed text-slate-500">Clips go to the scoreboards and wait. They play after the next goal is added on the scorer's phone, or when the scorer taps Play. Only the last 10 seconds are shown.</p>
+  </section>
+
   <div id="replay-choice" class="fixed inset-0 z-[100] hidden flex-col items-center justify-end bg-slate-950/80 p-4 sm:justify-center">
     <div class="w-full max-w-md space-y-2.5 rounded-2xl border border-slate-700 bg-slate-900 p-4 shadow-2xl">
       <div class="text-center text-sm font-extrabold uppercase tracking-widest text-amber-400">Replay ready — who scored?</div>
@@ -277,7 +295,7 @@
   </div>
 
   <div id="qr-modal" class="fixed inset-0 z-[100] hidden flex-col items-center justify-center gap-4 bg-slate-950/95 p-6 text-center">
-    <div class="text-sm font-extrabold uppercase tracking-widest text-amber-400">Scan to open the scoreboard</div>
+    <div id="qr-modal-title" class="text-sm font-extrabold uppercase tracking-widest text-amber-400">Scan to open the scoreboard</div>
     <div class="rounded-2xl bg-white p-4"><div id="room-qr-large" class="h-[min(70vw,60vh)] w-[min(70vw,60vh)] [&>svg]:h-full [&>svg]:w-full"></div></div>
     <div id="qr-modal-code" class="font-scoreboard text-3xl font-bold tracking-widest text-white"></div>
     <button id="qr-modal-close" type="button" class="rounded-xl bg-slate-800 px-5 py-2.5 text-sm font-bold text-white">Close</button>
@@ -548,6 +566,9 @@
         Send Replay Clip
         <input id="input-replay" type="file" accept="video/*" class="hidden" />
       </label>
+      <button id="btn-play-armed" type="button" class="hidden rounded-lg bg-cyan-500 px-3 py-1.5 text-xs font-black text-slate-950">
+        ▶ Play Camera Replay
+      </button>
       <button id="btn-stop-replay" type="button" class="rounded-lg bg-slate-800 px-3 py-1.5 text-xs font-bold text-white hover:bg-slate-700">
         Stop Replay
       </button>
@@ -639,6 +660,9 @@
                   </button>
                   <div class="text-[11px] leading-snug text-slate-300">Scan with a scoreboard device's camera to open it as a connected display. Tap the code to make it big.</div>
                 </div>
+                <button id="btn-camera-qr" type="button" class="mt-2 w-full rounded-lg bg-rose-500/20 px-3 py-2 text-xs font-bold text-rose-200 ring-1 ring-rose-500/40">
+                  📹 Show Camera Operator QR (filming only)
+                </button>
               </div>
             </div>
           </div>
@@ -809,6 +833,8 @@
       let state = loadState();
       // Screens opened with the scoreboard link (?view=display) are locked to display only
       const DISPLAY_LOCKED = new URLSearchParams(window.location.search).get('view') === 'display';
+      // Camera operator devices (?view=camera) only film and send replay clips
+      const CAMERA_MODE = new URLSearchParams(window.location.search).get('view') === 'camera';
       let viewMode = detectInitialView(); // 'split' | 'display' | 'control'
       let clockInterval = null;
       let goalTimeout = null;
@@ -824,7 +850,7 @@
         const params = new URLSearchParams(window.location.search);
         const qView = params.get('view');
         const hash = window.location.hash.replace('#', '');
-        if (qView === 'display' || hash === 'display') return 'display';
+        if (qView === 'display' || qView === 'camera' || hash === 'display') return 'display';
         if (qView === 'control' || hash === 'control') return 'control';
         return 'split';
       }
@@ -845,7 +871,7 @@
         try {
           localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
         } catch (e) {}
-        if (!skipBroadcast && !DISPLAY_LOCKED) {
+        if (!skipBroadcast && !DISPLAY_LOCKED && !CAMERA_MODE) {
           if (bc) {
             try { bc.postMessage({ type: 'STATE_SYNC', state: state }); } catch (e) {}
           }
@@ -994,6 +1020,7 @@
       }
 
       function shouldPlayHere() {
+        if (CAMERA_MODE) return false;
         if (state.muted || state.volume <= 0) return false;
         if (viewMode === 'split') return true;
         if (state.audioTarget === 'both') return true;
@@ -1240,6 +1267,10 @@
         goalShownAt = Date.now();
         goalEndsAt = goalShownAt + (durationMs || 4500);
         goalAnthemActive = true;
+        setTimeout(() => {
+          const armed = takeArmedReplay();
+          if (armed) { setReplayStatus(''); presentReplay(armed); }
+        }, 0);
         const overlay = document.getElementById('goal-overlay');
         const logo = document.getElementById('goal-team-logo');
         const teamName = document.getElementById('goal-team-name');
@@ -1315,6 +1346,13 @@
         if (pillText && isConnected) {
           pillText.textContent = text;
         }
+        const camBadge = document.getElementById('cam-peer-status');
+        if (camBadge) {
+          camBadge.textContent = text;
+          camBadge.className = isConnected
+            ? 'rounded-full bg-emerald-500/20 px-3 py-1 text-xs font-bold text-emerald-300'
+            : 'rounded-full bg-slate-800 px-3 py-1 text-xs font-bold text-slate-300';
+        }
         const mini = document.getElementById('setup-peer-status');
         if (mini) {
           mini.textContent = text;
@@ -1358,6 +1396,8 @@
       function setReplayStatus(text) {
         const el = document.getElementById('replay-status');
         if (el) el.textContent = text || '';
+        const cam = document.getElementById('cam-status');
+        if (cam) cam.textContent = text || '';
       }
 
       function showReplay(blob) {
@@ -1413,7 +1453,7 @@
       function handleReplayMessage(data) {
         if (!data || typeof data.type !== 'string' || data.type.indexOf('REPLAY_') !== 0) return false;
         if (data.type === 'REPLAY_START') {
-          replayIncoming = { id: data.id, n: data.n, mime: data.mime || 'video/mp4', parts: new Array(data.n), got: 0 };
+          replayIncoming = { id: data.id, n: data.n, mime: data.mime || 'video/mp4', parts: new Array(data.n), got: 0, hold: Boolean(data.hold) };
           setReplayStatus('Receiving replay… 0%');
         } else if (data.type === 'REPLAY_CHUNK') {
           const r = replayIncoming;
@@ -1424,9 +1464,13 @@
             const blob = new Blob(r.parts, { type: r.mime });
             replayIncoming = null;
             setReplayStatus('');
-            presentReplay(blob);
+            if (r.hold && !(goalAnthemActive && goalIsShowing())) armReplay(blob);
+            else presentReplay(blob);
           }
+        } else if (data.type === 'REPLAY_PLAY') {
+          playArmedReplay();
         } else if (data.type === 'REPLAY_STOP') {
+          disarmReplay();
           replayIncoming = null;
           pendingReplayBlob = null;
           if (goalHeldForReplay) hideGoalAnimation(false, true);
@@ -1450,7 +1494,7 @@
         const id = Date.now().toString(36);
         const buf = await file.arrayBuffer();
         const n = Math.ceil(buf.byteLength / REPLAY_CHUNK);
-        broadcastToPeers({ type: 'REPLAY_START', id: id, n: n, mime: file.type || 'video/mp4' });
+        broadcastToPeers({ type: 'REPLAY_START', id: id, n: n, mime: file.type || 'video/mp4', hold: CAMERA_MODE });
         setReplayStatus('Sending replay… 0%');
         for (let i = 0; i < n; i++) {
           if (!replaySending) return;
@@ -1515,6 +1559,36 @@
           clearTimeout(goalTimeout);
           goalTimeout = setTimeout(() => hideGoalAnimation(false), Math.max(1000, goalEndsAt - Date.now()));
         }
+      }
+
+      // Clips from a camera operator wait here until a goal is added or the scorer taps Play
+      const ARMED_REPLAY_MAX_AGE_MS = 90000;
+      let armedReplay = null; // { blob, at }
+      function armReplay(blob) {
+        armedReplay = { blob: blob, at: Date.now() };
+        const btn = document.getElementById('btn-play-armed');
+        if (btn) btn.classList.remove('hidden');
+        setReplayStatus('📹 Camera replay ready');
+        if (!CAMERA_MODE && !DISPLAY_LOCKED) showToast('Camera replay ready: add the goal, or tap Play Camera Replay', 'cyan');
+      }
+      function disarmReplay() {
+        armedReplay = null;
+        const btn = document.getElementById('btn-play-armed');
+        if (btn) btn.classList.add('hidden');
+      }
+      function takeArmedReplay() {
+        const a = armedReplay;
+        disarmReplay();
+        if (!a || Date.now() - a.at > ARMED_REPLAY_MAX_AGE_MS) return null;
+        return a.blob;
+      }
+      function playArmedReplay() {
+        const blob = takeArmedReplay();
+        if (blob) { setReplayStatus(''); presentReplay(blob); }
+      }
+      function playArmedEverywhere() {
+        broadcastToPeers({ type: 'REPLAY_PLAY' });
+        playArmedReplay();
       }
 
       function stopReplayEverywhere() {
@@ -1592,13 +1666,20 @@
         }, ms || 2000);
       }
 
+      let roomQrSvg = '';
+      let cameraQrSvg = '';
+      function makeQrSvg(url) {
+        const qr = qrcode(0, 'M');
+        qr.addData(url);
+        qr.make();
+        return qr.createSvgTag({ cellSize: 4, margin: 0, scalable: true });
+      }
       function renderRoomQr(url, id) {
         if (typeof qrcode !== 'function') return;
         try {
-          const qr = qrcode(0, 'M');
-          qr.addData(url);
-          qr.make();
-          const svg = qr.createSvgTag({ cellSize: 4, margin: 0, scalable: true });
+          const svg = makeQrSvg(url);
+          roomQrSvg = svg;
+          cameraQrSvg = makeQrSvg(location.origin + location.pathname + '?view=camera&room=' + id);
           const small = document.getElementById('room-qr-small');
           const large = document.getElementById('room-qr-large');
           if (small) small.innerHTML = svg;
@@ -1608,9 +1689,14 @@
         } catch (e) {}
       }
 
-      function setQrModal(open) {
+      function setQrModal(open, kind) {
         const m = document.getElementById('qr-modal');
         if (!m) return;
+        if (open) {
+          const cam = kind === 'camera';
+          document.getElementById('room-qr-large').innerHTML = cam ? cameraQrSvg : roomQrSvg;
+          document.getElementById('qr-modal-title').textContent = cam ? 'Scan to open the replay camera' : 'Scan to open the scoreboard';
+        }
         m.classList.toggle('hidden', !open);
         m.classList.toggle('flex', open);
       }
@@ -1866,6 +1952,14 @@
 
       function renderViewMode() {
         if (DISPLAY_LOCKED) viewMode = 'display';
+        if (CAMERA_MODE) {
+          document.getElementById('app-topbar').classList.add('hidden');
+          document.getElementById('main-container').classList.add('hidden');
+          const cam = document.getElementById('camera-panel');
+          cam.classList.remove('hidden');
+          cam.classList.add('flex');
+          return;
+        }
         const topbar = document.getElementById('app-topbar');
         const main = document.getElementById('main-container');
         const dispWrap = document.getElementById('display-wrapper');
@@ -2317,7 +2411,20 @@
         setupDetails.addEventListener('toggle', () => {
           try { localStorage.setItem('plha_setup_open', setupDetails.open ? '1' : '0'); } catch (e) {}
         });
-        document.getElementById('btn-room-qr').addEventListener('click', () => setQrModal(true));
+        document.getElementById('btn-room-qr').addEventListener('click', () => setQrModal(true, 'display'));
+        document.getElementById('btn-camera-qr').addEventListener('click', () => setQrModal(true, 'camera'));
+        document.getElementById('cam-record').addEventListener('change', (e) => {
+          const f = e.target.files && e.target.files[0];
+          sendReplay(f);
+          e.target.value = '';
+        });
+        document.getElementById('cam-pick').addEventListener('change', (e) => {
+          const f = e.target.files && e.target.files[0];
+          sendReplay(f);
+          e.target.value = '';
+        });
+        document.getElementById('cam-stop').addEventListener('click', stopReplayEverywhere);
+        document.getElementById('btn-play-armed').addEventListener('click', playArmedEverywhere);
         document.getElementById('qr-modal-close').addEventListener('click', () => setQrModal(false));
         document.getElementById('qr-modal').addEventListener('click', (e) => { if (e.target.id === 'qr-modal') setQrModal(false); });
         document.getElementById('input-replay').addEventListener('change', (e) => {
@@ -2370,7 +2477,7 @@
 
         // Keyboard Shortcuts
         document.addEventListener('keydown', (e) => {
-          if (DISPLAY_LOCKED) return;
+          if (DISPLAY_LOCKED || CAMERA_MODE) return;
           if (['INPUT', 'SELECT', 'TEXTAREA'].includes(e.target.tagName)) return;
           if (e.key === 'h' || e.key === 'H') triggerGoal('home');
           else if (e.key === 'a' || e.key === 'A') triggerGoal('away');
