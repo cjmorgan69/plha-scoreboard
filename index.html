@@ -911,6 +911,7 @@
           }
           broadcastToPeers({ type: 'STATE_SYNC', state: state });
           cloudSend({ type: 'STATE_SYNC', state: state });
+          dbPushSoon();
         }
       }
 
@@ -1387,7 +1388,7 @@
       function setPeerStatus(text, isConnected) {
         try {
           // Direct link down but the internet relay is live: show that instead
-          if (!isConnected && peerRole === 'join' && cloudReady && Date.now() - cloudLastHeard < 15000) {
+          if (!isConnected && peerRole === 'join' && relayAlive()) {
             text = 'Connected via internet: ' + joinCode;
             isConnected = true;
           }
@@ -1723,6 +1724,8 @@
       function recall(key) { try { return localStorage.getItem(key); } catch (e) { return null; } }
 
       function applyRemoteState(data, fromJoinerSide) {
+        if (data && data.state && data.state.updatedAt) lastRemoteUpdatedAt = Math.max(lastRemoteUpdatedAt, data.state.updatedAt);
+        if (peerRole === 'host') setTimeout(dbPushSoon, 0);
         if (fromJoinerSide && awaitingFirstSync) {
           // First sync after (re)connecting: catch up silently, don't replay an old goal
           awaitingFirstSync = false;
@@ -1928,6 +1931,79 @@
         }
       }
 
+      // ---------- Backup sync (Supabase table) ----------
+      // The host saves the latest scoreboard to the room's row; screens read it
+      // every couple of seconds over plain HTTPS. Works on any network, even when
+      // the direct link and the live relay are both blocked or asleep.
+      let dbPushTimer = null;
+      let dbPushInFlight = false;
+      let dbPushPending = false;
+      let dbLastPush = 0;
+      let dbPollInFlight = false;
+      let dbLastPoll = 0;
+      let dbFreshAt = 0;
+      let lastRemoteUpdatedAt = 0;
+
+      function relayAlive() {
+        return (cloudReady && Date.now() - cloudLastHeard < 15000) || Date.now() - dbFreshAt < 15000;
+      }
+
+      function dbRpc(fn, body) {
+        return fetch(CLOUD_URL + '/rest/v1/rpc/' + fn, {
+          method: 'POST',
+          headers: { apikey: CLOUD_KEY, 'Content-Type': 'application/json' },
+          body: JSON.stringify(body),
+          cache: 'no-store'
+        });
+      }
+
+      function dbPushSoon() {
+        if (peerRole !== 'host' || !hostCode) return;
+        dbPushPending = true;
+        if (dbPushTimer || dbPushInFlight) return;
+        const wait = Math.max(0, 700 - (Date.now() - dbLastPush));
+        dbPushTimer = setTimeout(dbPushNow, wait);
+      }
+
+      function dbPushNow() {
+        dbPushTimer = null;
+        if (!dbPushPending || peerRole !== 'host' || !hostCode) return;
+        dbPushPending = false;
+        dbPushInFlight = true;
+        dbLastPush = Date.now();
+        dbRpc('scoreboard_push', { p_room: hostCode, p_state: state })
+          .catch(() => {})
+          .finally(() => {
+            dbPushInFlight = false;
+            if (dbPushPending) dbPushSoon();
+          });
+      }
+
+      function dbPoll() {
+        if (peerRole !== 'join' || !joinCode || dbPollInFlight) return;
+        if (document.visibilityState !== 'visible') return;
+        const healthy = (hostConn && hostConn.open && Date.now() - lastHeard < 6000) ||
+          (cloudReady && Date.now() - cloudLastHeard < 6000);
+        if (healthy && Date.now() - dbLastPoll < 5000) return;
+        dbPollInFlight = true;
+        dbLastPoll = Date.now();
+        dbRpc('scoreboard_get', { p_room: joinCode })
+          .then((r) => (r.ok ? r.json() : null))
+          .then((rows) => {
+            const row = rows && rows[0];
+            if (!row || !row.state) return;
+            if (row.age_seconds < 30) dbFreshAt = Date.now();
+            const st = row.state;
+            if (!(st.updatedAt > lastRemoteUpdatedAt)) return;
+            // First catch-up on this screen: don't replay an old goal
+            if (!lastRemoteUpdatedAt && st.lastEvent) lastProcessedEventId = st.lastEvent.id;
+            applyRemoteState({ type: 'STATE_SYNC', state: st }, false);
+            setPeerStatus(hostConn && hostConn.open ? 'Connected: ' + joinCode : 'Connected via internet: ' + joinCode, true);
+          })
+          .catch(() => {})
+          .finally(() => { dbPollInFlight = false; });
+      }
+
       // HOST — keeps the same room code, so screens can always find it again
       function hostWebRoom() {
         hostCode = recall(HOST_CODE_KEY);
@@ -1938,6 +2014,7 @@
         peerRole = 'host';
         remember(ROLE_KEY, 'host');
         startCloud(hostCode);
+        dbPushSoon();
         if (typeof Peer === 'undefined') {
           showHostInfo(hostCode);
           showToast('Direct link unavailable — syncing over the internet relay.', 'amber');
@@ -2080,15 +2157,16 @@
       // Heartbeat: spots silent drop-outs and repairs them
       function heartbeat() {
         if (peerRole === 'host') cloudSend({ type: 'PING' });
+        if (peerRole === 'host' && Date.now() - dbLastPush > 10000) dbPushSoon(); // keep the room marked live
         // Relay not joined, or (on a screen) nothing heard from the host for 20s: rebuild it
         if ((peerRole === 'host' || peerRole === 'join') && Date.now() - cloudLastRestart > 20000) {
           if (!cloudReady || (peerRole === 'join' && Date.now() - cloudLastHeard > 20000)) restartCloudSoon(0);
         }
         if (peerRole === 'join' && typeof Peer === 'undefined') {
-          if (cloudReady && Date.now() - cloudLastHeard < 15000) setPeerStatus('Connected via internet: ' + joinCode, true);
+          if (relayAlive()) setPeerStatus('Connected via internet: ' + joinCode, true);
           return;
         }
-        if (peerRole === 'join' && !(hostConn && hostConn.open) && cloudReady && Date.now() - cloudLastHeard < 15000) {
+        if (peerRole === 'join' && !(hostConn && hostConn.open) && relayAlive()) {
           setPeerStatus('Connected via internet: ' + joinCode, true);
         }
         if (peerRole === 'join') {
@@ -2128,6 +2206,7 @@
         if (document.visibilityState !== 'visible') return;
         keepAwake();
         if ((peerRole === 'host' || peerRole === 'join') && !cloudReady) restartCloudSoon(0);
+        dbLastPoll = 0; dbPoll();
         if (peerRole === 'join' && (!hostConn || !hostConn.open || Date.now() - lastHeard > 6000)) {
           clearTimeout(reconnectTimer); reconnectTimer = null;
           startJoin();
@@ -2139,6 +2218,7 @@
 
       function initConnection() {
         setInterval(heartbeat, 4000);
+        setInterval(dbPoll, 1500);
         document.addEventListener('visibilitychange', onBackInFocus);
         window.addEventListener('pageshow', onBackInFocus);
         window.addEventListener('online', onBackInFocus);
