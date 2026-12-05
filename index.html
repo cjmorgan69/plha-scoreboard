@@ -281,7 +281,7 @@
     </label>
     <div id="cam-status" class="min-h-[1.5rem] text-sm font-bold text-slate-300"></div>
     <button id="cam-stop" type="button" class="rounded-xl bg-slate-900 px-5 py-2.5 text-sm font-bold text-slate-300 ring-1 ring-slate-700">Stop Replay on Screens</button>
-    <p class="max-w-sm text-xs leading-relaxed text-slate-500">Clips go to the scoreboards and wait. They play after the next goal is added on the scorer's phone, or when the scorer taps Play. Only the last 10 seconds are shown.</p>
+    <p class="max-w-sm text-xs leading-relaxed text-slate-500">Clips go to the scoreboards and wait. They play after the next goal is added on the scorer's phone, or when the scorer taps Play. Only the last 7 seconds are shown.</p>
   </section>
 
   <!-- Floating "camera clip ready" badge (controller only) -->
@@ -586,7 +586,7 @@
         Stop Replay
       </button>
     </div>
-    <p class="text-[10px] leading-snug text-slate-500">Record or pick a clip, then tap who scored — the goal and replay go together. Only the last 10 seconds are shown; shorter recordings send faster.</p>
+    <p class="text-[10px] leading-snug text-slate-500">Record or pick a clip, then tap who scored — the goal and replay go together. Only the last 7 seconds are shown; shorter recordings send faster.</p>
   </div>
 
       <!-- Setup & Settings (collapsible) -->
@@ -1377,7 +1377,7 @@
 
       // ---------- Instant Replay ----------
       const REPLAY_CHUNK = 64 * 1024;
-      const REPLAY_MAX_SECONDS = 10; // only the last 10 seconds of any clip are shown
+      const REPLAY_MAX_SECONDS = 7; // only the last 7 seconds of any clip are shown
       const incomingReplays = new Map(); // clip id -> parts being received (several cameras at once)
       const replayQueue = [];            // clips waiting to play one after another
       let replayUrl = null;
