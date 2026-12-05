@@ -2072,28 +2072,41 @@
             cacheControl: '3600',
             upsert: false
           });
-          if (res.error) return null;
+          if (res.error) {
+            tidyOldReplays(); // storage may be full of old clips: clear them for next time
+            return null;
+          }
           return client.storage.from(REPLAY_BUCKET).getPublicUrl(path).data.publicUrl;
         } catch (e) {
           return null;
         }
       }
 
-      // Host tidies clips older than 20 minutes out of its room folder
+      // Clears clips older than 20 minutes from every room. Storage only holds 10 clips
+      // at once, so old ones (including any left by other people) must not pile up.
+      let tidyRunning = false;
       async function tidyOldReplays() {
         const client = ensureCloudClient();
-        if (!client || peerRole !== 'host' || !hostCode) return;
+        if (!client || !canControl() || tidyRunning) return;
+        tidyRunning = true;
         try {
-          const res = await client.storage.from(REPLAY_BUCKET).list(hostCode, { limit: 100, sortBy: { column: 'created_at', order: 'asc' } });
-          if (res.error || !res.data) return;
+          const root = await client.storage.from(REPLAY_BUCKET).list('', { limit: 100 });
+          const folders = ((root && root.data) || [])
+            .map((f) => f && f.name)
+            .filter((n) => typeof n === 'string' && /^PLHA-[0-9]{4}$/.test(n));
           const cutoff = Date.now() - 20 * 60 * 1000;
-          const old = res.data
-            .filter((f) => f && f.name && f.created_at && new Date(f.created_at).getTime() < cutoff)
-            .map((f) => hostCode + '/' + f.name);
-          if (old.length) await client.storage.from(REPLAY_BUCKET).remove(old);
+          for (const folder of folders) {
+            const res = await client.storage.from(REPLAY_BUCKET).list(folder, { limit: 100, sortBy: { column: 'created_at', order: 'asc' } });
+            if (res.error || !res.data) continue;
+            const old = res.data
+              .filter((f) => f && f.name && f.created_at && new Date(f.created_at).getTime() < cutoff)
+              .map((f) => folder + '/' + f.name);
+            if (old.length) await client.storage.from(REPLAY_BUCKET).remove(old);
+          }
         } catch (e) {}
+        tidyRunning = false;
       }
-      setInterval(tidyOldReplays, 10 * 60 * 1000);
+      setInterval(() => { if (peerRole === 'host') tidyOldReplays(); }, 10 * 60 * 1000);
 
       // Replay control messages go by every route; screens ignore repeats
       function sendReplayControl(msg) {
@@ -2228,6 +2241,8 @@
       let dbPollInFlight = false;
       let dbLastPoll = 0;
       let dbFreshAt = 0;
+      let dbPushToken = '';
+      let dbRoomTakenWarned = false;
 
       function relayAlive() {
         return (cloudReady && Date.now() - cloudLastHeard < 15000) || Date.now() - dbFreshAt < 15000;
@@ -2256,10 +2271,18 @@
         dbPushPending = false;
         dbPushInFlight = true;
         dbLastPush = Date.now();
-        if (!canControl()) { dbPushInFlight = false; return; }
+        if (!canControl() || !dbPushToken) { dbPushInFlight = false; return; }
         // Signed, so screens can tell a real update from one written by someone else
         sealMessage({ state: state })
-          .then((env) => dbRpc('scoreboard_push', { p_room: hostCode, p_state: env }))
+          .then((env) => dbRpc('scoreboard_push', { p_room: hostCode, p_state: env, p_token: dbPushToken }))
+          .then(async (r) => {
+            if (r.ok || dbRoomTakenWarned) return;
+            const text = await r.text();
+            if (text.indexOf('room taken') !== -1) {
+              dbRoomTakenWarned = true;
+              showToast('Backup sync is off: another device holds room ' + hostCode + '. Live sync still works.', 'amber');
+            }
+          })
           .catch(() => {})
           .finally(() => {
             dbPushInFlight = false;
@@ -2313,6 +2336,10 @@
           showToast('This browser cannot host a secure room. Try Safari or Chrome.', 'rose');
           return;
         }
+        // Secret that claims this room's backup row, so nobody else can write to it
+        try {
+          dbPushToken = b64u(await crypto.subtle.digest('SHA-256', textEnc.encode('plha-push|' + hostCode + '|' + roomPrivStr)));
+        } catch (e) { dbPushToken = ''; }
         lastRemoteUpdatedAt = Math.max(lastRemoteUpdatedAt, state.updatedAt || 0);
         peerRole = 'host';
         remember(ROLE_KEY, 'host');
