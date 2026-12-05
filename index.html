@@ -17,6 +17,7 @@
   <script src="https://cdn.jsdelivr.net/npm/canvas-confetti@1.9.3/dist/confetti.browser.min.js"></script>
   <script src="https://unpkg.com/lucide@0.460.0/dist/umd/lucide.min.js"></script>
   <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
   <script src="https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.min.js"></script>
   <style>
     @import url('https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@600;700&family=Racing+Sans+One&family=Inter:wght@400;500;600;700;800;900&display=swap');
@@ -909,6 +910,7 @@
             try { bc.postMessage({ type: 'STATE_SYNC', state: state }); } catch (e) {}
           }
           broadcastToPeers({ type: 'STATE_SYNC', state: state });
+          cloudSend({ type: 'STATE_SYNC', state: state });
         }
       }
 
@@ -1283,6 +1285,7 @@
             try { bc.postMessage({ type: 'CLEAR_GOAL' }); } catch (e) {}
           }
           broadcastToPeers({ type: 'CLEAR_GOAL' });
+          cloudSend({ type: 'CLEAR_GOAL' });
         }
         if (pendingReplayBlob) {
           const blob = pendingReplayBlob;
@@ -1382,6 +1385,13 @@
       let peerConnections = [];
 
       function setPeerStatus(text, isConnected) {
+        try {
+          // Direct link down but the internet relay is live: show that instead
+          if (!isConnected && peerRole === 'join' && cloudReady && Date.now() - cloudLastHeard < 15000) {
+            text = 'Connected via internet: ' + joinCode;
+            isConnected = true;
+          }
+        } catch (e) {}
         const badge = document.getElementById('peer-badge');
         const pillText = document.getElementById('sync-status-text');
         if (badge) {
@@ -1810,12 +1820,116 @@
         }
       }
 
-      // HOST — keeps the same room code, so screens can always find it again
-      function hostWebRoom() {
-        if (typeof Peer === 'undefined') {
-          showToast('Web Remote unavailable offline. Local 2nd Display sync still works!', 'amber');
+      // ---------- Internet relay (Supabase Realtime) ----------
+      // Direct phone-to-phone links often fail when devices are on different
+      // networks (mobile data, hotel wifi). Scores, clock and goals are also sent
+      // through this relay so any device on the internet stays in sync.
+      // Replay videos still need the direct link.
+      const CLOUD_URL = 'https://ravvoxivqlijcemjbbmd.supabase.co';
+      const CLOUD_KEY = 'sb_publishable_1iXbI1WmeqfTMNtdoKKx9w_4Ctqp3q2';
+      const CLIENT_ID = Math.random().toString(36).slice(2) + Date.now().toString(36);
+      let cloudClient = null;
+      let cloudChannel = null;
+      let cloudRoom = null;
+      let cloudReady = false;
+      let cloudLastHeard = 0;
+      let cloudAwaitingFirst = false;
+
+      function startCloud(room) {
+        if (!room || typeof supabase === 'undefined' || !supabase.createClient) return;
+        room = room.trim().toUpperCase();
+        if (cloudRoom === room && cloudChannel) return;
+        stopCloud();
+        cloudRoom = room;
+        try {
+          if (!cloudClient) {
+            cloudClient = supabase.createClient(CLOUD_URL, CLOUD_KEY, {
+              auth: { persistSession: false, autoRefreshToken: false },
+              realtime: { params: { eventsPerSecond: 20 } }
+            });
+          }
+          const ch = cloudClient.channel('plha-' + room, { config: { broadcast: { self: false, ack: false } } });
+          cloudChannel = ch;
+          ch.on('broadcast', { event: 'msg' }, (msg) => {
+            const data = msg && msg.payload;
+            if (!data || data.from === CLIENT_ID) return;
+            cloudLastHeard = Date.now();
+            handleCloudMessage(data);
+          });
+          ch.subscribe((status) => {
+            if (ch !== cloudChannel) return;
+            cloudReady = status === 'SUBSCRIBED';
+            if (!cloudReady) {
+              // Relay dropped or refused (phone slept, network changed): rebuild it
+              if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT' || status === 'CLOSED') restartCloudSoon(3000);
+              return;
+            }
+            cloudLastHeard = Math.max(cloudLastHeard, Date.now() - 10000);
+            if (peerRole === 'join') {
+              cloudAwaitingFirst = true;
+              cloudSend({ type: 'REQUEST_STATE' });
+            } else if (peerRole === 'host') {
+              cloudSend({ type: 'STATE_SYNC', state: state });
+            }
+          });
+        } catch (e) {
+          cloudChannel = null;
+          cloudReady = false;
+        }
+      }
+
+      let cloudRestartTimer = null;
+      let cloudLastRestart = 0;
+      function restartCloudSoon(ms) {
+        if (cloudRestartTimer) return;
+        const room = cloudRoom || (peerRole === 'host' ? hostCode : joinCode);
+        if (!room) return;
+        cloudRestartTimer = setTimeout(() => {
+          cloudRestartTimer = null;
+          cloudLastRestart = Date.now();
+          stopCloud();
+          startCloud(room);
+        }, ms || 0);
+      }
+
+      function stopCloud() {
+        if (cloudChannel && cloudClient) { try { cloudClient.removeChannel(cloudChannel); } catch (e) {} }
+        cloudChannel = null;
+        cloudReady = false;
+        cloudRoom = null;
+      }
+
+      function cloudSend(msg) {
+        if (!cloudChannel || !cloudReady) return;
+        try {
+          cloudChannel.send({ type: 'broadcast', event: 'msg', payload: Object.assign({ from: CLIENT_ID }, msg) });
+        } catch (e) {}
+      }
+
+      function handleCloudMessage(data) {
+        if (data.type === 'PING') return;
+        if (data.type === 'REQUEST_STATE') {
+          if (peerRole === 'host') cloudSend({ type: 'STATE_SYNC', state: state });
           return;
         }
+        const relay = Object.assign({}, data);
+        delete relay.from;
+        // Host passes cloud updates on to any screen that is only linked directly
+        if (peerRole === 'host') broadcastToPeers(relay);
+        if (data.type === 'CLEAR_GOAL') {
+          hideGoalAnimation(false);
+        } else if (data.type === 'STATE_SYNC' && data.state) {
+          if (cloudAwaitingFirst) {
+            // First catch-up after joining: don't replay an old goal
+            cloudAwaitingFirst = false;
+            if (data.state.lastEvent) lastProcessedEventId = data.state.lastEvent.id;
+          }
+          applyRemoteState({ type: 'STATE_SYNC', state: data.state }, false);
+        }
+      }
+
+      // HOST — keeps the same room code, so screens can always find it again
+      function hostWebRoom() {
         hostCode = recall(HOST_CODE_KEY);
         if (!hostCode) {
           hostCode = 'PLHA-' + Math.floor(1000 + Math.random() * 9000);
@@ -1823,6 +1937,12 @@
         }
         peerRole = 'host';
         remember(ROLE_KEY, 'host');
+        startCloud(hostCode);
+        if (typeof Peer === 'undefined') {
+          showHostInfo(hostCode);
+          showToast('Direct link unavailable — syncing over the internet relay.', 'amber');
+          return;
+        }
         everConnected = false;
         startHostPeer();
       }
@@ -1885,14 +2005,15 @@
           showToast('Enter a room code like PLHA-1234', 'amber');
           return;
         }
-        if (typeof Peer === 'undefined') {
-          showToast('Web Remote unavailable offline.', 'amber');
-          return;
-        }
         joinCode = roomCode.trim().toUpperCase();
         peerRole = 'join';
         remember(ROLE_KEY, 'join');
         remember(JOIN_CODE_KEY, joinCode);
+        startCloud(joinCode);
+        if (typeof Peer === 'undefined') {
+          setPeerStatus('Joining ' + joinCode + ' via internet...', false);
+          return;
+        }
         everConnected = false;
         if (peer && peer.id === recall(HOST_CODE_KEY)) { try { peer.destroy(); } catch (e) {} peer = null; }
         startJoin();
@@ -1958,6 +2079,18 @@
 
       // Heartbeat: spots silent drop-outs and repairs them
       function heartbeat() {
+        if (peerRole === 'host') cloudSend({ type: 'PING' });
+        // Relay not joined, or (on a screen) nothing heard from the host for 20s: rebuild it
+        if ((peerRole === 'host' || peerRole === 'join') && Date.now() - cloudLastRestart > 20000) {
+          if (!cloudReady || (peerRole === 'join' && Date.now() - cloudLastHeard > 20000)) restartCloudSoon(0);
+        }
+        if (peerRole === 'join' && typeof Peer === 'undefined') {
+          if (cloudReady && Date.now() - cloudLastHeard < 15000) setPeerStatus('Connected via internet: ' + joinCode, true);
+          return;
+        }
+        if (peerRole === 'join' && !(hostConn && hostConn.open) && cloudReady && Date.now() - cloudLastHeard < 15000) {
+          setPeerStatus('Connected via internet: ' + joinCode, true);
+        }
         if (peerRole === 'join') {
           if (hostConn && hostConn.open) {
             try { hostConn.send({ type: 'PING' }); } catch (e) {}
@@ -1994,6 +2127,7 @@
       function onBackInFocus() {
         if (document.visibilityState !== 'visible') return;
         keepAwake();
+        if ((peerRole === 'host' || peerRole === 'join') && !cloudReady) restartCloudSoon(0);
         if (peerRole === 'join' && (!hostConn || !hostConn.open || Date.now() - lastHeard > 6000)) {
           clearTimeout(reconnectTimer); reconnectTimer = null;
           startJoin();
