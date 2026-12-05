@@ -289,8 +289,8 @@
     <div class="flex w-full max-w-md items-center gap-2 rounded-2xl bg-cyan-500 p-2 pl-4 text-slate-950 shadow-2xl shadow-cyan-900/60 ring-2 ring-cyan-200 animate-pulse">
       <span class="text-xl">📹</span>
       <div class="min-w-0 flex-1 leading-tight">
-        <div class="text-sm font-black uppercase">Camera replay ready</div>
-        <div class="text-[11px] font-bold opacity-80">Add a goal to play it, or tap Play · <span id="armed-countdown">90</span>s</div>
+        <div id="armed-title" class="text-sm font-black uppercase">Camera replay ready</div>
+        <div class="text-[11px] font-bold opacity-80">Add a goal to play, or tap Play · <span id="armed-countdown">90</span>s</div>
       </div>
       <button id="armed-play" type="button" class="rounded-xl bg-slate-950 px-4 py-3 text-sm font-black uppercase text-cyan-300">▶ Play</button>
       <button id="armed-dismiss" type="button" title="Discard clip" class="rounded-xl px-2 py-3 text-lg font-black">✕</button>
@@ -1226,7 +1226,7 @@
         // Anything other than cutting away to a replay means the anthem/celebration is over
         if (!forReplay) goalAnthemActive = false;
         // If a replay clip is still arriving, hold the GOAL screen (max 25s) and cut straight to the clip
-        if (!force && replayIncoming && goalIsShowing()) {
+        if (!force && incomingReplays.size > 0 && goalIsShowing()) {
           if (!goalHeldForReplay) {
             goalHeldForReplay = true;
             clearTimeout(goalTimeout);
@@ -1281,8 +1281,8 @@
         goalEndsAt = goalShownAt + (durationMs || 4500);
         goalAnthemActive = true;
         setTimeout(() => {
-          const armed = takeArmedReplay();
-          if (armed) { setReplayStatus(''); presentReplay(armed); }
+          const armed = takeArmedReplays();
+          if (armed.length) { setReplayStatus(''); armed.forEach(presentReplay); }
         }, 0);
         const overlay = document.getElementById('goal-overlay');
         const logo = document.getElementById('goal-team-logo');
@@ -1378,7 +1378,8 @@
       // ---------- Instant Replay ----------
       const REPLAY_CHUNK = 64 * 1024;
       const REPLAY_MAX_SECONDS = 10; // only the last 10 seconds of any clip are shown
-      let replayIncoming = null;
+      const incomingReplays = new Map(); // clip id -> parts being received (several cameras at once)
+      const replayQueue = [];            // clips waiting to play one after another
       let replayUrl = null;
       let replaySending = false;
       let pendingReplayBlob = null;
@@ -1393,7 +1394,15 @@
       // seconds, then cut to the replay. The goal anthem keeps playing over the clip.
       const MIN_GOAL_SCREEN_MS = 4000;
       let replayCutTimer = null;
+      function replayBusy() {
+        const o = document.getElementById('replay-overlay');
+        const sw = document.getElementById('replay-swipe');
+        return Boolean(pendingReplayBlob ||
+          (o && !o.classList.contains('hidden')) ||
+          (sw && !sw.classList.contains('hidden')));
+      }
       function presentReplay(blob) {
+        if (replayBusy()) { replayQueue.push(blob); return; } // another angle is up: play after it
         if (goalIsShowing()) {
           pendingReplayBlob = blob;
           clearTimeout(replayCutTimer);
@@ -1466,16 +1475,16 @@
       function handleReplayMessage(data) {
         if (!data || typeof data.type !== 'string' || data.type.indexOf('REPLAY_') !== 0) return false;
         if (data.type === 'REPLAY_START') {
-          replayIncoming = { id: data.id, n: data.n, mime: data.mime || 'video/mp4', parts: new Array(data.n), got: 0, hold: Boolean(data.hold) };
+          incomingReplays.set(data.id, { id: data.id, n: data.n, mime: data.mime || 'video/mp4', parts: new Array(data.n), got: 0, hold: Boolean(data.hold) });
           setReplayStatus('Receiving replay… 0%');
         } else if (data.type === 'REPLAY_CHUNK') {
-          const r = replayIncoming;
-          if (!r || r.id !== data.id) return true;
+          const r = incomingReplays.get(data.id);
+          if (!r) return true;
           if (!r.parts[data.i]) { r.parts[data.i] = data.data; r.got++; }
           if (r.got % 16 === 0) setReplayStatus('Receiving replay… ' + Math.round((r.got / r.n) * 100) + '%');
           if (r.got === r.n) {
             const blob = new Blob(r.parts, { type: r.mime });
-            replayIncoming = null;
+            incomingReplays.delete(r.id);
             setReplayStatus('');
             if (r.hold && !(goalAnthemActive && goalIsShowing())) armReplay(blob);
             else presentReplay(blob);
@@ -1487,7 +1496,8 @@
           playArmedReplay();
         } else if (data.type === 'REPLAY_STOP') {
           disarmReplay();
-          replayIncoming = null;
+          incomingReplays.clear();
+          replayQueue.length = 0;
           pendingReplayBlob = null;
           if (goalHeldForReplay) hideGoalAnimation(false, true);
           setReplayStatus('');
@@ -1507,7 +1517,7 @@
           return;
         }
         replaySending = true;
-        const id = Date.now().toString(36);
+        const id = Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
         const buf = await file.arrayBuffer();
         const n = Math.ceil(buf.byteLength / REPLAY_CHUNK);
         broadcastToPeers({ type: 'REPLAY_START', id: id, n: n, mime: file.type || 'video/mp4', hold: CAMERA_MODE });
@@ -1566,6 +1576,7 @@
       // When a clip ends: if the anthem is still going, go back to the GOAL screen until it finishes
       function finishReplay() {
         hideReplay();
+        if (replayQueue.length) { showReplay(replayQueue.shift()); return; }
         if (goalAnthemActive && Date.now() < goalEndsAt - 500) {
           const overlay = document.getElementById('goal-overlay');
           if (overlay) {
@@ -1579,46 +1590,55 @@
 
       // Clips from a camera operator wait here until a goal is added or the scorer taps Play
       const ARMED_REPLAY_MAX_AGE_MS = 90000;
-      let armedReplay = null; // { blob, at }
+      let armedReplays = []; // [{ blob, at }] — one per camera clip
       let armedTicker = null;
+      function pruneArmed() {
+        armedReplays = armedReplays.filter((a) => Date.now() - a.at <= ARMED_REPLAY_MAX_AGE_MS);
+      }
       function renderArmedBadge() {
+        pruneArmed();
+        if (!armedReplays.length) { disarmReplay(); return; }
         const badge = document.getElementById('armed-badge');
         if (!badge) return;
-        const showIt = armedReplay && !CAMERA_MODE && !DISPLAY_LOCKED && viewMode !== 'display';
-        const left = armedReplay ? Math.ceil((ARMED_REPLAY_MAX_AGE_MS - (Date.now() - armedReplay.at)) / 1000) : 0;
-        if (armedReplay && left <= 0) { disarmReplay(); setReplayStatus(''); return; }
+        const showIt = !CAMERA_MODE && !DISPLAY_LOCKED && viewMode !== 'display';
+        const newest = armedReplays[armedReplays.length - 1];
+        const left = Math.ceil((ARMED_REPLAY_MAX_AGE_MS - (Date.now() - newest.at)) / 1000);
         badge.classList.toggle('hidden', !showIt);
-        badge.classList.toggle('flex', Boolean(showIt));
+        badge.classList.toggle('flex', showIt);
         const cd = document.getElementById('armed-countdown');
         if (cd) cd.textContent = String(Math.max(0, left));
+        const title = document.getElementById('armed-title');
+        if (title) title.textContent = armedReplays.length > 1 ? armedReplays.length + ' camera replays ready' : 'Camera replay ready';
+        const btn = document.getElementById('btn-play-armed');
+        if (btn) btn.textContent = armedReplays.length > 1 ? '▶ Play ' + armedReplays.length + ' Camera Replays' : '▶ Play Camera Replay';
       }
       function armReplay(blob) {
-        armedReplay = { blob: blob, at: Date.now() };
+        armedReplays.push({ blob: blob, at: Date.now() });
         clearInterval(armedTicker);
         armedTicker = setInterval(renderArmedBadge, 1000);
-        renderArmedBadge();
         try { if (navigator.vibrate) navigator.vibrate([120, 60, 120]); } catch (e) {}
         const btn = document.getElementById('btn-play-armed');
         if (btn) btn.classList.remove('hidden');
-        setReplayStatus('📹 Camera replay ready');
+        renderArmedBadge();
+        setReplayStatus(armedReplays.length > 1 ? '📹 ' + armedReplays.length + ' camera replays ready' : '📹 Camera replay ready');
       }
       function disarmReplay() {
-        armedReplay = null;
+        armedReplays = [];
         clearInterval(armedTicker);
         const badge = document.getElementById('armed-badge');
         if (badge) { badge.classList.add('hidden'); badge.classList.remove('flex'); }
         const btn = document.getElementById('btn-play-armed');
         if (btn) btn.classList.add('hidden');
       }
-      function takeArmedReplay() {
-        const a = armedReplay;
+      function takeArmedReplays() {
+        pruneArmed();
+        const list = armedReplays.map((a) => a.blob);
         disarmReplay();
-        if (!a || Date.now() - a.at > ARMED_REPLAY_MAX_AGE_MS) return null;
-        return a.blob;
+        return list;
       }
       function playArmedReplay() {
-        const blob = takeArmedReplay();
-        if (blob) { setReplayStatus(''); presentReplay(blob); }
+        const list = takeArmedReplays();
+        if (list.length) { setReplayStatus(''); list.forEach(presentReplay); }
       }
       function playArmedEverywhere() {
         broadcastToPeers({ type: 'REPLAY_PLAY' });
@@ -1627,6 +1647,8 @@
 
       function stopReplayEverywhere() {
         replaySending = false;
+        replayQueue.length = 0;
+        pendingReplayBlob = null;
         broadcastToPeers({ type: 'REPLAY_STOP' });
         hideReplay();
         setReplayStatus('');
@@ -1677,10 +1699,12 @@
         if (!data) return;
         if (data.type === 'PING') { try { conn.send({ type: 'PONG' }); } catch (e) {} return; }
         if (data.type === 'PONG') return;
+        if (data.type === 'HELLO') { conn.role = data.role; return; }
         if (isHost) {
-          // Relay to every other connected screen
+          // Relay to every other connected screen (camera phones don't need each other's clips)
+          const isClip = typeof data.type === 'string' && data.type.indexOf('REPLAY_') === 0;
           peerConnections.forEach((c) => {
-            if (c !== conn && c.open) { try { c.send(data); } catch (e) {} }
+            if (c !== conn && c.open && !(isClip && c.role === 'camera')) { try { c.send(data); } catch (e) {} }
           });
         }
         if (handleReplayMessage(data)) return;
@@ -1882,6 +1906,7 @@
           clearTimeout(openTimeout);
           lastHeard = Date.now();
           awaitingFirstSync = true;
+          try { conn.send({ type: 'HELLO', role: CAMERA_MODE ? 'camera' : (DISPLAY_LOCKED ? 'display' : 'device') }); } catch (e) {}
           setPeerStatus('Connected: ' + joinCode, true);
           if (!everConnected) showToast('Connected to ' + joinCode, 'emerald');
           everConnected = true;
@@ -2483,7 +2508,7 @@
         document.getElementById('rc-only').addEventListener('click', () => chooseReplay(null));
         document.getElementById('rc-cancel').addEventListener('click', () => { pendingReplayFile = null; closeReplayChoice(); });
         document.getElementById('replay-video').addEventListener('ended', () => setTimeout(finishReplay, 600));
-        document.getElementById('replay-overlay').addEventListener('click', hideReplay);
+        document.getElementById('replay-overlay').addEventListener('click', finishReplay);
         document.getElementById('btn-join-room').addEventListener('click', () => {
           joinWebRoom(document.getElementById('input-room-code').value);
         });
