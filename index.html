@@ -1517,6 +1517,13 @@
         if (replayUrl) { URL.revokeObjectURL(replayUrl); replayUrl = null; }
       }
 
+      const seenClipIds = new Set();
+      function clipReady(blob, hold) {
+        setReplayStatus('');
+        if (hold && !(goalAnthemActive && goalIsShowing())) armReplay(blob);
+        else presentReplay(blob);
+      }
+
       function handleReplayMessage(data) {
         if (!data || typeof data.type !== 'string' || data.type.indexOf('REPLAY_') !== 0) return false;
         if (data.type === 'REPLAY_START') {
@@ -1530,10 +1537,42 @@
           if (r.got === r.n) {
             const blob = new Blob(r.parts, { type: r.mime });
             incomingReplays.delete(r.id);
-            setReplayStatus('');
-            if (r.hold && !(goalAnthemActive && goalIsShowing())) armReplay(blob);
-            else presentReplay(blob);
+            clipReady(blob, r.hold);
           }
+        } else if (data.type === 'REPLAY_PENDING') {
+          if (!data.id || seenClipIds.has(data.id) || incomingReplays.has(data.id)) return true;
+          incomingReplays.set(data.id, { id: data.id, cloud: true, pending: true });
+          setReplayStatus('Replay on its way…');
+          // Give up waiting if nothing arrives
+          setTimeout(() => {
+            const e = incomingReplays.get(data.id);
+            if (e && e.pending) {
+              incomingReplays.delete(data.id);
+              if (goalHeldForReplay && incomingReplays.size === 0) hideGoalAnimation(false, true);
+            }
+          }, 45000);
+        } else if (data.type === 'REPLAY_CANCEL') {
+          if (incomingReplays.delete(data.id) && goalHeldForReplay && incomingReplays.size === 0) hideGoalAnimation(false, true);
+          setReplayStatus('');
+        } else if (data.type === 'REPLAY_URL') {
+          if (!data.id || !data.url || seenClipIds.has(data.id)) return true;
+          seenClipIds.add(data.id);
+          const id = data.id;
+          incomingReplays.set(id, { id: id, cloud: true }); // lets the GOAL screen wait for it
+          setReplayStatus('Downloading replay…');
+          fetch(data.url, { cache: 'no-store' })
+            .then((res) => { if (!res.ok) throw new Error('bad'); return res.blob(); })
+            .then((b) => {
+              if (!incomingReplays.has(id)) return; // stopped meanwhile
+              incomingReplays.delete(id);
+              const blob = b.type ? b : new Blob([b], { type: data.mime || 'video/mp4' });
+              clipReady(blob, Boolean(data.hold));
+            })
+            .catch(() => {
+              incomingReplays.delete(id);
+              setReplayStatus('Replay download failed');
+              if (goalHeldForReplay && incomingReplays.size === 0) hideGoalAnimation(false, true);
+            });
         } else if (data.type === 'REPLAY_DISCARD') {
           disarmReplay();
           setReplayStatus('');
@@ -1553,16 +1592,38 @@
 
       async function sendReplay(file) {
         if (!file) return;
-        if (!peerConnections.some((c) => c && c.open)) {
+        if (!peerConnections.some((c) => c && c.open) && !cloudReady) {
           showToast('Connect a scoreboard first (Host Room Code)', 'amber');
           return;
         }
-        if (file.size > 80 * 1024 * 1024) {
+        if (file.size > 50 * 1024 * 1024) {
           showToast('Clip too large — keep replays under about 15 seconds', 'rose');
           return;
         }
         replaySending = true;
         const id = Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+        const mime = file.type || 'video/mp4';
+
+        setReplayStatus('Uploading replay…');
+        // Tell screens a clip is on its way, so the GOAL screen waits for it
+        sendReplayControl({ type: 'REPLAY_PENDING', id: id });
+        const url = await uploadReplay(file, id);
+        if (!replaySending) return;
+        if (url) {
+          sendReplayControl({ type: 'REPLAY_URL', id: id, url: url, mime: mime, hold: CAMERA_MODE });
+          replaySending = false;
+          setReplayStatus('Replay sent ✓');
+          showToast('Replay sent to scoreboard', 'emerald');
+          return;
+        }
+        // Cloud upload failed: send it directly instead
+        if (!peerConnections.some((c) => c && c.open)) {
+          replaySending = false;
+          sendReplayControl({ type: 'REPLAY_CANCEL', id: id });
+          setReplayStatus('Replay failed to send');
+          showToast('Replay could not be sent — check the internet connection', 'rose');
+          return;
+        }
         const buf = await file.arrayBuffer();
         const n = Math.ceil(buf.byteLength / REPLAY_CHUNK);
         broadcastToPeers({ type: 'REPLAY_START', id: id, n: n, mime: file.type || 'video/mp4', hold: CAMERA_MODE });
@@ -1686,7 +1747,7 @@
         if (list.length) { setReplayStatus(''); list.forEach(presentReplay); }
       }
       function playArmedEverywhere() {
-        broadcastToPeers({ type: 'REPLAY_PLAY' });
+        sendReplayControl({ type: 'REPLAY_PLAY' });
         playArmedReplay();
       }
 
@@ -1694,7 +1755,7 @@
         replaySending = false;
         replayQueue.length = 0;
         pendingReplayBlob = null;
-        broadcastToPeers({ type: 'REPLAY_STOP' });
+        sendReplayControl({ type: 'REPLAY_STOP' });
         hideReplay();
         setReplayStatus('');
       }
@@ -1753,6 +1814,11 @@
           peerConnections.forEach((c) => {
             if (c !== conn && c.open && !(isClip && c.role === 'camera')) { try { c.send(data); } catch (e) {} }
           });
+        }
+        // Clip links and replay controls from a direct screen/camera also go to cloud-only screens
+        if (isHost && typeof data.type === 'string' && data.type.indexOf('REPLAY_') === 0 &&
+            data.type !== 'REPLAY_START' && data.type !== 'REPLAY_CHUNK') {
+          cloudSend(data);
         }
         if (handleReplayMessage(data)) return;
         if (data.type === 'CLEAR_GOAL') {
@@ -1827,7 +1893,7 @@
       // Direct phone-to-phone links often fail when devices are on different
       // networks (mobile data, hotel wifi). Scores, clock and goals are also sent
       // through this relay so any device on the internet stays in sync.
-      // Replay videos still need the direct link.
+      // Replay videos go through Supabase Storage (see uploadReplay).
       const CLOUD_URL = 'https://ravvoxivqlijcemjbbmd.supabase.co';
       const CLOUD_KEY = 'sb_publishable_1iXbI1WmeqfTMNtdoKKx9w_4Ctqp3q2';
       const CLIENT_ID = Math.random().toString(36).slice(2) + Date.now().toString(36);
@@ -1838,6 +1904,63 @@
       let cloudLastHeard = 0;
       let cloudAwaitingFirst = false;
 
+      function ensureCloudClient() {
+        if (cloudClient) return cloudClient;
+        if (typeof supabase === 'undefined' || !supabase.createClient) return null;
+        try {
+          cloudClient = supabase.createClient(CLOUD_URL, CLOUD_KEY, {
+            auth: { persistSession: false, autoRefreshToken: false },
+            realtime: { params: { eventsPerSecond: 20 } }
+          });
+        } catch (e) { cloudClient = null; }
+        return cloudClient;
+      }
+
+      // ---------- Replay clips through Supabase Storage ----------
+      // The filming phone uploads the clip once; every screen downloads it by link.
+      // Works across different networks. Falls back to the direct link if the upload fails.
+      const REPLAY_BUCKET = 'plha-replays';
+      async function uploadReplay(file, id) {
+        const client = ensureCloudClient();
+        const room = peerRole === 'host' ? hostCode : joinCode;
+        if (!client || !room) return null;
+        const ext = ((file.name || '').split('.').pop() || 'mp4').toLowerCase().replace(/[^a-z0-9]/g, '') || 'mp4';
+        const path = room + '/' + id + '.' + ext;
+        try {
+          const res = await client.storage.from(REPLAY_BUCKET).upload(path, file, {
+            contentType: file.type || 'video/mp4',
+            cacheControl: '3600',
+            upsert: false
+          });
+          if (res.error) return null;
+          return client.storage.from(REPLAY_BUCKET).getPublicUrl(path).data.publicUrl;
+        } catch (e) {
+          return null;
+        }
+      }
+
+      // Host tidies clips older than 20 minutes out of its room folder
+      async function tidyOldReplays() {
+        const client = ensureCloudClient();
+        if (!client || peerRole !== 'host' || !hostCode) return;
+        try {
+          const res = await client.storage.from(REPLAY_BUCKET).list(hostCode, { limit: 100, sortBy: { column: 'created_at', order: 'asc' } });
+          if (res.error || !res.data) return;
+          const cutoff = Date.now() - 20 * 60 * 1000;
+          const old = res.data
+            .filter((f) => f && f.name && f.created_at && new Date(f.created_at).getTime() < cutoff)
+            .map((f) => hostCode + '/' + f.name);
+          if (old.length) await client.storage.from(REPLAY_BUCKET).remove(old);
+        } catch (e) {}
+      }
+      setInterval(tidyOldReplays, 10 * 60 * 1000);
+
+      // Replay control messages go by every route; screens ignore repeats
+      function sendReplayControl(msg) {
+        broadcastToPeers(msg);
+        cloudSend(msg);
+      }
+
       function startCloud(room) {
         if (!room || typeof supabase === 'undefined' || !supabase.createClient) return;
         room = room.trim().toUpperCase();
@@ -1845,12 +1968,7 @@
         stopCloud();
         cloudRoom = room;
         try {
-          if (!cloudClient) {
-            cloudClient = supabase.createClient(CLOUD_URL, CLOUD_KEY, {
-              auth: { persistSession: false, autoRefreshToken: false },
-              realtime: { params: { eventsPerSecond: 20 } }
-            });
-          }
+          ensureCloudClient();
           const ch = cloudClient.channel('plha-' + room, { config: { broadcast: { self: false, ack: false } } });
           cloudChannel = ch;
           ch.on('broadcast', { event: 'msg' }, (msg) => {
@@ -1919,6 +2037,7 @@
         delete relay.from;
         // Host passes cloud updates on to any screen that is only linked directly
         if (peerRole === 'host') broadcastToPeers(relay);
+        if (handleReplayMessage(relay)) return;
         if (data.type === 'CLEAR_GOAL') {
           hideGoalAnimation(false);
         } else if (data.type === 'STATE_SYNC' && data.state) {
@@ -2014,6 +2133,7 @@
         peerRole = 'host';
         remember(ROLE_KEY, 'host');
         startCloud(hostCode);
+        setTimeout(tidyOldReplays, 5000);
         dbPushSoon();
         if (typeof Peer === 'undefined') {
           showHostInfo(hostCode);
@@ -2734,7 +2854,7 @@
         document.getElementById('btn-play-armed').addEventListener('click', playArmedEverywhere);
         document.getElementById('armed-play').addEventListener('click', playArmedEverywhere);
         document.getElementById('armed-dismiss').addEventListener('click', () => {
-          broadcastToPeers({ type: 'REPLAY_DISCARD' });
+          sendReplayControl({ type: 'REPLAY_DISCARD' });
           disarmReplay();
           setReplayStatus('');
         });
