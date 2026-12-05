@@ -666,16 +666,19 @@
                 </div>
               </div>
               <div id="hosted-room-info" class="hidden text-xs text-cyan-300">
-                Room Code: <strong id="hosted-room-code" class="font-scoreboard text-sm tracking-widest text-white"></strong> — Enter this code on other devices, or open this link on each scoreboard screen:
+                Room Code: <strong id="hosted-room-code" class="font-scoreboard text-sm tracking-widest text-white"></strong> — Connect devices by scanning a QR code below. The code on its own can't change anything. View-only link for scoreboard screens and the crowd:
                 <a id="hosted-room-link" class="mt-1 block break-all font-semibold text-white underline" target="_blank" rel="noopener"></a>
                 <div class="mt-2 flex items-center gap-3">
                   <button id="btn-room-qr" type="button" title="Show large QR code" class="shrink-0 rounded-lg bg-white p-1.5">
                     <div id="room-qr-small" class="h-24 w-24 [&>svg]:h-full [&>svg]:w-full"></div>
                   </button>
-                  <div class="text-[11px] leading-snug text-slate-300">Scan with a scoreboard device's camera to open it as a connected display. Tap the code to make it big.</div>
+                  <div class="text-[11px] leading-snug text-slate-300">View only: scan on a scoreboard screen, or let the crowd watch on their phones. Tap the code to make it big.</div>
                 </div>
                 <button id="btn-camera-qr" type="button" class="mt-2 w-full rounded-lg bg-rose-500/20 px-3 py-2 text-xs font-bold text-rose-200 ring-1 ring-rose-500/40">
                   📹 Show Camera Operator QR (filming only)
+                </button>
+                <button id="btn-control-qr" type="button" class="mt-2 w-full rounded-lg bg-amber-500/20 px-3 py-2 text-xs font-bold text-amber-200 ring-1 ring-amber-500/40">
+                  🎮 Show Remote Control QR (can change the score — keep private)
                 </button>
               </div>
             </div>
@@ -865,6 +868,7 @@
       };
 
       let state = loadState();
+      let lastRemoteUpdatedAt = 0; // newest scoreboard update this device has accepted
       // Screens opened with the scoreboard link (?view=display) are locked to display only
       const DISPLAY_LOCKED = new URLSearchParams(window.location.search).get('view') === 'display';
       // Camera operator devices (?view=camera) only film and send replay clips
@@ -901,11 +905,16 @@
       }
 
       function saveAndBroadcast(skipBroadcast) {
-        state.updatedAt = Date.now();
+        const broadcasting = !skipBroadcast && !DISPLAY_LOCKED && !CAMERA_MODE;
+        if (broadcasting) {
+          // Always newer than the last update seen, so other devices never treat it as stale
+          state.updatedAt = Math.max(Date.now(), lastRemoteUpdatedAt + 1);
+          lastRemoteUpdatedAt = state.updatedAt;
+        }
         try {
           localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
         } catch (e) {}
-        if (!skipBroadcast && !DISPLAY_LOCKED && !CAMERA_MODE) {
+        if (broadcasting) {
           if (bc) {
             try { bc.postMessage({ type: 'STATE_SYNC', state: state }); } catch (e) {}
           }
@@ -1784,8 +1793,117 @@
       function remember(key, val) { try { if (val == null) localStorage.removeItem(key); else localStorage.setItem(key, val); } catch (e) {} }
       function recall(key) { try { return localStorage.getItem(key); } catch (e) { return null; } }
 
+      // ---------- Room key: only devices holding the control key can change anything ----------
+      // The main device makes a key pair for its room. Every QR link carries the public
+      // half, which screens use to check each update really came from a control device.
+      // The camera and remote-control links also carry the private half, which signs updates.
+      // Knowing the PLHA-XXXX code alone lets nobody change the score or play videos.
+      const ROOM_KEYS_KEY = 'plha_room_keys';
+      const EC_ALG = { name: 'ECDSA', namedCurve: 'P-256' };
+      const SIG_ALG = { name: 'ECDSA', hash: 'SHA-256' };
+      const textEnc = new TextEncoder();
+      let roomKeyFor = null;   // room these keys belong to
+      let roomPub = null;      // checks updates (every connected device)
+      let roomPriv = null;     // signs updates (control and camera devices only)
+      let roomPubStr = '';
+      let roomPrivStr = '';
+
+      function b64u(bytes) {
+        const b = new Uint8Array(bytes);
+        let s = '';
+        for (let i = 0; i < b.length; i++) s += String.fromCharCode(b[i]);
+        return btoa(s).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+      }
+      function unb64u(str) {
+        const s = atob(str.replace(/-/g, '+').replace(/_/g, '/') + '==='.slice((str.length + 3) % 4));
+        const out = new Uint8Array(s.length);
+        for (let i = 0; i < s.length; i++) out[i] = s.charCodeAt(i);
+        return out;
+      }
+      function canControl() { return !!roomPriv; }
+
+      async function makeRoomKeys() {
+        const pair = await crypto.subtle.generateKey(EC_ALG, true, ['sign', 'verify']);
+        const raw = await crypto.subtle.exportKey('raw', pair.publicKey);
+        const jwk = await crypto.subtle.exportKey('jwk', pair.privateKey);
+        return { v: b64u(raw), k: jwk.d };
+      }
+
+      async function loadRoomKeys(room, pubStr, privStr) {
+        roomKeyFor = room; roomPub = null; roomPriv = null; roomPubStr = ''; roomPrivStr = '';
+        if (!pubStr || !window.crypto || !crypto.subtle) return false;
+        try {
+          const raw = unb64u(pubStr);
+          if (raw.length !== 65) return false;
+          roomPub = await crypto.subtle.importKey('raw', raw, EC_ALG, true, ['verify']);
+          roomPubStr = pubStr;
+          if (privStr) {
+            const jwk = { kty: 'EC', crv: 'P-256', x: b64u(raw.slice(1, 33)), y: b64u(raw.slice(33, 65)), d: privStr, ext: true };
+            roomPriv = await crypto.subtle.importKey('jwk', jwk, EC_ALG, true, ['sign']);
+            roomPrivStr = privStr;
+          }
+          return true;
+        } catch (e) {
+          roomPub = null; roomPriv = null; roomPubStr = ''; roomPrivStr = '';
+          return false;
+        }
+      }
+
+      function savedRoomKeys(room) {
+        try { return (JSON.parse(recall(ROOM_KEYS_KEY) || '{}') || {})[room] || null; } catch (e) { return null; }
+      }
+      function saveRoomKeys(room, v, k) {
+        try {
+          const all = JSON.parse(recall(ROOM_KEYS_KEY) || '{}') || {};
+          all[room] = { v: v, k: k || '' };
+          remember(ROOM_KEYS_KEY, JSON.stringify(all));
+        } catch (e) {}
+      }
+      // Keys travel after the # in the QR link, which is never sent to any server
+      function roomKeysFromLink() {
+        const h = new URLSearchParams(location.hash.replace(/^#/, ''));
+        return { v: h.get('v') || '', k: h.get('k') || '' };
+      }
+
+      async function signText(text) {
+        return b64u(await crypto.subtle.sign(SIG_ALG, roomPriv, textEnc.encode(text)));
+      }
+      async function verifyText(text, sig) {
+        if (!roomPub || typeof text !== 'string' || typeof sig !== 'string') return false;
+        try { return await crypto.subtle.verify(SIG_ALG, roomPub, unb64u(sig), textEnc.encode(text)); } catch (e) { return false; }
+      }
+      // Signed wrapper used by the internet relay and the backup table
+      async function sealMessage(msg) {
+        const p = JSON.stringify(Object.assign({}, msg, { room: roomKeyFor, ts: Date.now() }));
+        return { p: p, s: await signText(p) };
+      }
+      async function openSealed(env) {
+        if (!env || !(await verifyText(env.p, env.s))) return null;
+        let msg;
+        try { msg = JSON.parse(env.p); } catch (e) { return null; }
+        if (!msg || msg.room !== roomKeyFor) return null;
+        return msg;
+      }
+      function newNonce() {
+        const b = new Uint8Array(16);
+        crypto.getRandomValues(b);
+        return b64u(b);
+      }
+      // Each side of a direct link asks the other to prove it holds the control key
+      function sendHello(conn) {
+        conn.myNonce = newNonce();
+        try { conn.send({ type: 'HELLO', role: CAMERA_MODE ? 'camera' : (DISPLAY_LOCKED ? 'display' : 'device'), nonce: conn.myNonce }); } catch (e) {}
+      }
+      // Direct-link messages are handled one at a time, in order (checks are async)
+      function queueIncoming(conn, data, isHost) {
+        conn.inbox = (conn.inbox || Promise.resolve()).then(() => handleIncoming(conn, data, isHost)).catch(() => {});
+      }
+
       function applyRemoteState(data, fromJoinerSide) {
-        if (data && data.state && data.state.updatedAt) lastRemoteUpdatedAt = Math.max(lastRemoteUpdatedAt, data.state.updatedAt);
+        const incomingAt = data && data.state && data.state.updatedAt;
+        // Older than what this device already has: a stale or replayed update
+        if (incomingAt && incomingAt < lastRemoteUpdatedAt) return;
+        if (incomingAt) lastRemoteUpdatedAt = Math.max(lastRemoteUpdatedAt, incomingAt);
         if (peerRole === 'host') setTimeout(dbPushSoon, 0);
         if (fromJoinerSide && awaitingFirstSync) {
           // First sync after (re)connecting: catch up silently, don't replay an old goal
@@ -1803,11 +1921,25 @@
         if (state.lastEvent) handleEventEffects(state.lastEvent);
       }
 
-      function handleIncoming(conn, data, isHost) {
+      async function handleIncoming(conn, data, isHost) {
         if (!data) return;
         if (data.type === 'PING') { try { conn.send({ type: 'PONG' }); } catch (e) {} return; }
         if (data.type === 'PONG') return;
-        if (data.type === 'HELLO') { conn.role = data.role; return; }
+        if (data.type === 'HELLO') {
+          conn.role = data.role;
+          if (canControl() && typeof data.nonce === 'string') {
+            try { conn.send({ type: 'AUTH', sig: await signText('auth|' + roomKeyFor + '|' + data.nonce) }); } catch (e) {}
+          }
+          // Host sends the scoreboard straight after its proof, so the screen accepts it
+          if (isHost) { try { conn.send({ type: 'STATE_SYNC', state: state }); } catch (e) {} }
+          return;
+        }
+        if (data.type === 'AUTH') {
+          if (conn.myNonce && await verifyText('auth|' + roomKeyFor + '|' + conn.myNonce, data.sig)) conn.trusted = true;
+          return;
+        }
+        // Only a device that proved it holds the room's control key may change anything
+        if (!conn.trusted) return;
         if (isHost) {
           // Relay to every other connected screen (camera phones don't need each other's clips)
           const isClip = typeof data.type === 'string' && data.type.indexOf('REPLAY_') === 0;
@@ -1839,6 +1971,11 @@
 
       let roomQrSvg = '';
       let cameraQrSvg = '';
+      let controlQrSvg = '';
+      function roomLink(view, id, withControlKey) {
+        return location.origin + location.pathname + '?view=' + view + '&room=' + id +
+          '#v=' + roomPubStr + (withControlKey ? '&k=' + roomPrivStr : '');
+      }
       function makeQrSvg(url) {
         const qr = qrcode(0, 'M');
         qr.addData(url);
@@ -1850,7 +1987,8 @@
         try {
           const svg = makeQrSvg(url);
           roomQrSvg = svg;
-          cameraQrSvg = makeQrSvg(location.origin + location.pathname + '?view=camera&room=' + id);
+          cameraQrSvg = makeQrSvg(roomLink('camera', id, true));
+          controlQrSvg = makeQrSvg(roomLink('control', id, true));
           const small = document.getElementById('room-qr-small');
           const large = document.getElementById('room-qr-large');
           if (small) small.innerHTML = svg;
@@ -1864,9 +2002,11 @@
         const m = document.getElementById('qr-modal');
         if (!m) return;
         if (open) {
-          const cam = kind === 'camera';
-          document.getElementById('room-qr-large').innerHTML = cam ? cameraQrSvg : roomQrSvg;
-          document.getElementById('qr-modal-title').textContent = cam ? 'Scan to open the replay camera' : 'Scan to open the scoreboard';
+          const svg = kind === 'camera' ? cameraQrSvg : (kind === 'control' ? controlQrSvg : roomQrSvg);
+          const title = kind === 'camera' ? 'Scan to open the replay camera'
+            : (kind === 'control' ? 'Scan to open a remote control (can change the score)' : 'Scan to watch the scoreboard (view only)');
+          document.getElementById('room-qr-large').innerHTML = svg;
+          document.getElementById('qr-modal-title').textContent = title;
         }
         m.classList.toggle('hidden', !open);
         m.classList.toggle('flex', open);
@@ -1876,7 +2016,7 @@
         document.getElementById('hosted-room-info').classList.remove('hidden');
         document.getElementById('hosted-room-code').textContent = id;
         const linkEl = document.getElementById('hosted-room-link');
-        const url = location.origin + location.pathname + '?view=display&room=' + id;
+        const url = roomLink('display', id, false);
         if (linkEl) {
           linkEl.textContent = url;
           linkEl.href = url;
@@ -2020,21 +2160,48 @@
         cloudRoom = null;
       }
 
+      // Anything that changes the scoreboard is signed; devices without the control key
+      // can only ask for the latest state.
+      let cloudOut = Promise.resolve();
       function cloudSend(msg) {
         if (!cloudChannel || !cloudReady) return;
-        try {
-          cloudChannel.send({ type: 'broadcast', event: 'msg', payload: Object.assign({ from: CLIENT_ID }, msg) });
-        } catch (e) {}
+        const ch = cloudChannel;
+        const plain = msg.type === 'PING' || msg.type === 'REQUEST_STATE';
+        if (!plain && !canControl()) return;
+        const sealing = plain ? null : sealMessage(msg); // snapshot now, keep the send order
+        cloudOut = cloudOut.then(async () => {
+          const payload = plain ? { type: msg.type } : Object.assign({ type: 'SIGNED' }, await sealing);
+          try { ch.send({ type: 'broadcast', event: 'msg', payload: Object.assign({ from: CLIENT_ID }, payload) }); } catch (e) {}
+        }).catch(() => {});
       }
 
+      let cloudIn = Promise.resolve();
       function handleCloudMessage(data) {
+        cloudIn = cloudIn.then(() => handleCloudMessageNow(data)).catch(() => {});
+      }
+
+      const seenCloudSigs = new Set();
+      let lastStateAnswer = 0;
+      async function handleCloudMessageNow(data) {
         if (data.type === 'PING') return;
         if (data.type === 'REQUEST_STATE') {
-          if (peerRole === 'host') cloudSend({ type: 'STATE_SYNC', state: state });
+          if (peerRole === 'host' && Date.now() - lastStateAnswer > 1000) {
+            lastStateAnswer = Date.now();
+            cloudSend({ type: 'STATE_SYNC', state: state });
+          }
           return;
         }
-        const relay = Object.assign({}, data);
-        delete relay.from;
+        // Ignore anything not signed with this room's control key, and repeats
+        if (data.type !== 'SIGNED' || typeof data.s !== 'string' || seenCloudSigs.has(data.s)) return;
+        const relay = await openSealed(data);
+        if (!relay) return;
+        // Goal clears and replay commands must be recent; scoreboard states are checked by time order instead
+        if (relay.type !== 'STATE_SYNC' && Math.abs(Date.now() - (relay.ts || 0)) > 10 * 60 * 1000) return;
+        if (seenCloudSigs.size > 500) seenCloudSigs.clear();
+        seenCloudSigs.add(data.s);
+        delete relay.room;
+        delete relay.ts;
+        data = relay;
         // Host passes cloud updates on to any screen that is only linked directly
         if (peerRole === 'host') broadcastToPeers(relay);
         if (handleReplayMessage(relay)) return;
@@ -2061,7 +2228,6 @@
       let dbPollInFlight = false;
       let dbLastPoll = 0;
       let dbFreshAt = 0;
-      let lastRemoteUpdatedAt = 0;
 
       function relayAlive() {
         return (cloudReady && Date.now() - cloudLastHeard < 15000) || Date.now() - dbFreshAt < 15000;
@@ -2090,7 +2256,10 @@
         dbPushPending = false;
         dbPushInFlight = true;
         dbLastPush = Date.now();
-        dbRpc('scoreboard_push', { p_room: hostCode, p_state: state })
+        if (!canControl()) { dbPushInFlight = false; return; }
+        // Signed, so screens can tell a real update from one written by someone else
+        sealMessage({ state: state })
+          .then((env) => dbRpc('scoreboard_push', { p_room: hostCode, p_state: env }))
           .catch(() => {})
           .finally(() => {
             dbPushInFlight = false;
@@ -2108,11 +2277,13 @@
         dbLastPoll = Date.now();
         dbRpc('scoreboard_get', { p_room: joinCode })
           .then((r) => (r.ok ? r.json() : null))
-          .then((rows) => {
+          .then(async (rows) => {
             const row = rows && rows[0];
             if (!row || !row.state) return;
+            const msg = await openSealed(row.state);
+            if (!msg || !msg.state) return; // not signed with this room's key: ignore it
             if (row.age_seconds < 30) dbFreshAt = Date.now();
-            const st = row.state;
+            const st = msg.state;
             if (!(st.updatedAt > lastRemoteUpdatedAt)) return;
             // First catch-up on this screen: don't replay an old goal
             if (!lastRemoteUpdatedAt && st.lastEvent) lastProcessedEventId = st.lastEvent.id;
@@ -2124,12 +2295,25 @@
       }
 
       // HOST — keeps the same room code, so screens can always find it again
-      function hostWebRoom() {
+      async function hostWebRoom() {
         hostCode = recall(HOST_CODE_KEY);
         if (!hostCode) {
           hostCode = 'PLHA-' + Math.floor(1000 + Math.random() * 9000);
           remember(HOST_CODE_KEY, hostCode);
         }
+        // This room's control key: made once, kept on this device
+        let keys = savedRoomKeys(hostCode);
+        try {
+          if (!keys || !keys.k) {
+            keys = await makeRoomKeys();
+            saveRoomKeys(hostCode, keys.v, keys.k);
+          }
+        } catch (e) { keys = null; }
+        if (!keys || !(await loadRoomKeys(hostCode, keys.v, keys.k)) || !canControl()) {
+          showToast('This browser cannot host a secure room. Try Safari or Chrome.', 'rose');
+          return;
+        }
+        lastRemoteUpdatedAt = Math.max(lastRemoteUpdatedAt, state.updatedAt || 0);
         peerRole = 'host';
         remember(ROLE_KEY, 'host');
         startCloud(hostCode);
@@ -2172,10 +2356,10 @@
           peerConnections.push(conn);
           conn.on('open', () => {
             conn.lastHeard = Date.now();
-            try { conn.send({ type: 'STATE_SYNC', state: state }); } catch (e) {}
+            sendHello(conn); // the scoreboard is sent once the device says hello back
             showToast('Scoreboard connected', 'emerald');
           });
-          conn.on('data', (data) => { conn.lastHeard = Date.now(); handleIncoming(conn, data, true); });
+          conn.on('data', (data) => { conn.lastHeard = Date.now(); queueIncoming(conn, data, true); });
           const drop = () => { peerConnections = peerConnections.filter((c) => c !== conn); };
           conn.on('close', drop);
           conn.on('error', drop);
@@ -2197,12 +2381,28 @@
       }
 
       // JOIN — retries forever until the host is back
-      function joinWebRoom(roomCode) {
+      async function joinWebRoom(roomCode) {
         if (!roomCode) {
           showToast('Enter a room code like PLHA-1234', 'amber');
           return;
         }
-        joinCode = roomCode.trim().toUpperCase();
+        const code = roomCode.trim().toUpperCase();
+        // The room's key comes from the QR link; a device that scanned it before remembers it
+        const urlRoom = (new URLSearchParams(location.search).get('room') || '').trim().toUpperCase();
+        const fromLink = roomKeysFromLink();
+        let keys = null;
+        if (fromLink.v && urlRoom === code) {
+          keys = fromLink;
+          saveRoomKeys(code, fromLink.v, fromLink.k);
+        } else {
+          keys = savedRoomKeys(code);
+        }
+        if (!keys || !(await loadRoomKeys(code, keys.v, keys.k))) {
+          setPeerStatus('Scan the QR code to join', false);
+          showToast('Scan the QR code on the main device to join ' + code, 'amber');
+          return;
+        }
+        joinCode = code;
         peerRole = 'join';
         remember(ROLE_KEY, 'join');
         remember(JOIN_CODE_KEY, joinCode);
@@ -2258,12 +2458,12 @@
           clearTimeout(openTimeout);
           lastHeard = Date.now();
           awaitingFirstSync = true;
-          try { conn.send({ type: 'HELLO', role: CAMERA_MODE ? 'camera' : (DISPLAY_LOCKED ? 'display' : 'device') }); } catch (e) {}
+          sendHello(conn);
           setPeerStatus('Connected: ' + joinCode, true);
           if (!everConnected) showToast('Connected to ' + joinCode, 'emerald');
           everConnected = true;
         });
-        conn.on('data', (data) => { lastHeard = Date.now(); handleIncoming(conn, data, false); });
+        conn.on('data', (data) => { lastHeard = Date.now(); queueIncoming(conn, data, false); });
         const lost = () => {
           if (hostConn !== conn) return;
           hostConn = null;
@@ -2840,6 +3040,7 @@
         });
         document.getElementById('btn-room-qr').addEventListener('click', () => setQrModal(true, 'display'));
         document.getElementById('btn-camera-qr').addEventListener('click', () => setQrModal(true, 'camera'));
+        document.getElementById('btn-control-qr').addEventListener('click', () => setQrModal(true, 'control'));
         document.getElementById('cam-record').addEventListener('change', (e) => {
           const f = e.target.files && e.target.files[0];
           sendReplay(f);
