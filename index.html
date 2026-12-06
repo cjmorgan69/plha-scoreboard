@@ -824,8 +824,9 @@
           accent: '#FFCD00',
           logo: 'assets/australia-logo.jpg',
           fallbackLogo: 'assets/australia-logo.jpg',
-          defaultAudio: 'assets/australia-goal.mp3',
+          defaultAudio: 'assets/australia-goal-2.mp3',
           defaultAudioLabel: 'Built-in: Australia goal anthem',
+          shortCornerAudio: 'assets/australia-short-corner.mp3', // plays for Australia's short corners only
           synthPreset: 'australia'
         },
         brunei: {
@@ -846,12 +847,14 @@
       function preloadBuiltInAudio() {
         if (CAMERA_MODE) return; // camera phones only film
         Object.values(DEFAULT_CLUBS).forEach((club) => {
-          const src = club.defaultAudio;
-          if (!src || src.indexOf('blob:') === 0) return;
-          fetch(src)
-            .then((r) => (r.ok ? r.blob() : null))
-            .then((blob) => { if (blob && blob.size) club.defaultAudio = URL.createObjectURL(blob); })
-            .catch(() => {});
+          ['defaultAudio', 'shortCornerAudio'].forEach((key) => {
+            const src = club[key];
+            if (!src || src.indexOf('blob:') === 0) return;
+            fetch(src)
+              .then((r) => (r.ok ? r.blob() : null))
+              .then((blob) => { if (blob && blob.size) club[key] = URL.createObjectURL(blob); })
+              .catch(() => {});
+          });
         });
       }
       if (document.readyState === 'complete') setTimeout(preloadBuiltInAudio, 1500);
@@ -1130,7 +1133,7 @@
         return false;
       }
 
-      async function playSoundtrack(slotId, label, forcePlay, onEnded) {
+      async function playSoundtrack(slotId, label, forcePlay, onEnded, overrideSrc) {
         if (!forcePlay && !shouldPlayHere()) return false;
         if (state.muted) return false;
 
@@ -1139,7 +1142,7 @@
 
         const customUrl = await loadCustomAudioBlob(slotId);
         const builtInAudio = DEFAULT_CLUBS[slotId] && DEFAULT_CLUBS[slotId].defaultAudio;
-        const audioSrc = customUrl || builtInAudio;
+        const audioSrc = overrideSrc || customUrl || builtInAudio;
         if (audioSrc) {
           try {
             const audio = new Audio(audioSrc);
@@ -1370,7 +1373,14 @@
           showGoalAnimation(club, hasAudioTrack ? 30000 : 4500);
           playSoundtrack(ev.clubId, club.name + ' Goal Anthem', false, () => hideGoalAnimation(true));
         } else if (ev.type === 'short_corner') {
-          playSoundtrack('short_corner', 'Short Corner Setup', false);
+          // A club with its own short corner theme (Australia) uses it for its corners
+          const scClubId = ev.side === 'home' ? state.homeClub : (ev.side === 'away' ? state.awayClub : null);
+          const scClub = scClubId && DEFAULT_CLUBS[scClubId];
+          if (scClub && scClub.shortCornerAudio) {
+            playSoundtrack('short_corner', scClub.name + ' Short Corner', false, null, scClub.shortCornerAudio);
+          } else {
+            playSoundtrack('short_corner', 'Short Corner Setup', false);
+          }
         } else if (ev.type === 'siren') {
           playSoundtrack('siren', 'End of Period Hooter', false);
         }
