@@ -1712,7 +1712,8 @@
 
       function openReplayChoice(file) {
         if (!file) return;
-        if (!peerConnections.some((c) => c && c.open)) {
+        // Screens may be linked directly or only through the internet relay
+        if (!peerConnections.some((c) => c && c.open) && !cloudReady) {
           showToast('Connect a scoreboard first (Host Room Code)', 'amber');
           return;
         }
