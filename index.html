@@ -325,6 +325,11 @@
       <span class="text-xs font-semibold text-rose-100">Sends the last 7 seconds</span>
     </button>
     <button id="cam-live-stop" type="button" class="hidden text-xs font-bold text-slate-400 underline">Turn camera off</button>
+    <div id="cam-saved" class="hidden w-full max-w-sm rounded-2xl bg-slate-900/80 p-3 text-left ring-1 ring-slate-800">
+      <div class="mb-2 text-xs font-extrabold uppercase tracking-widest text-slate-400">Recent replays</div>
+      <div id="cam-saved-list" class="flex flex-col gap-2"></div>
+      <p class="mt-2 text-[11px] leading-snug text-slate-500">Kept until this page is closed. On iPhone, tap Save, then "Save Video" to put it in Photos.</p>
+    </div>
     <details class="w-full max-w-sm text-left">
       <summary class="cursor-pointer text-center text-xs font-bold text-slate-400">Other ways to send a clip</summary>
       <div class="mt-3 flex flex-col gap-2">
@@ -1772,6 +1777,8 @@
 
       function handleReplayMessage(data) {
         if (!data || typeof data.type !== 'string' || data.type.indexOf('REPLAY_') !== 0) return false;
+        // Camera phones never show replays: don't download clips (their own included) over mobile data
+        if (CAMERA_MODE) return true;
         if (data.type === 'REPLAY_START') {
           incomingReplays.set(data.id, { id: data.id, n: data.n, mime: data.mime || 'video/mp4', parts: new Array(data.n), got: 0, hold: Boolean(data.hold) });
           setReplayStatus('Receiving replay… 0%');
@@ -1948,6 +1955,58 @@
         return '';
       }
 
+      // The last few replays sent from this camera, so good goals can be saved to the phone
+      const sentLiveClips = [];
+      function rememberSentClip(file) {
+        sentLiveClips.unshift({ file: file, at: new Date() });
+        if (sentLiveClips.length > 5) sentLiveClips.length = 5;
+        renderSentClips();
+      }
+      function renderSentClips() {
+        const box = document.getElementById('cam-saved');
+        const list = document.getElementById('cam-saved-list');
+        if (!box || !list) return;
+        box.classList.toggle('hidden', sentLiveClips.length === 0);
+        list.innerHTML = '';
+        sentLiveClips.forEach((clip) => {
+          const row = document.createElement('div');
+          row.className = 'flex items-center justify-between gap-2 rounded-xl bg-slate-800 px-3 py-2';
+          const label = document.createElement('span');
+          label.className = 'text-sm font-bold text-white';
+          label.textContent = 'Replay · ' + clip.at.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) +
+            ' · ' + (clip.file.size / 1048576).toFixed(1) + ' MB';
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = 'rounded-lg bg-emerald-500 px-3 py-1.5 text-xs font-black uppercase text-slate-950';
+          btn.textContent = 'Save';
+          btn.addEventListener('click', () => saveClipToPhone(clip));
+          row.appendChild(label);
+          row.appendChild(btn);
+          list.appendChild(row);
+        });
+      }
+      function saveClipToPhone(clip) {
+        const stamp = clip.at.toISOString().slice(0, 16).replace('T', '-').replace(':', '');
+        const ext = clip.file.type.indexOf('webm') !== -1 ? 'webm' : 'mp4';
+        const file = new File([clip.file], 'PLHA-replay-' + stamp + '.' + ext, { type: clip.file.type });
+        // iPhone: the share sheet offers "Save Video" (to Photos)
+        try {
+          if (navigator.canShare && navigator.canShare({ files: [file] })) {
+            navigator.share({ files: [file], title: 'PLHA replay' }).catch(() => {});
+            return;
+          }
+        } catch (e) {}
+        // Elsewhere: download the file
+        const url = URL.createObjectURL(file);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = file.name;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 30000);
+      }
+
       function startLiveSlot(slot) {
         if (!liveStream) return false;
         let rec;
@@ -1961,7 +2020,9 @@
             const type = (rec.mimeType || liveMime || 'video/mp4').split(';')[0];
             const blob = new Blob(chunks, { type: type });
             const ext = type.indexOf('webm') !== -1 ? 'webm' : 'mp4';
-            sendReplay(new File([blob], 'live-replay.' + ext, { type: type }));
+            const file = new File([blob], 'live-replay.' + ext, { type: type });
+            sendReplay(file);
+            rememberSentClip(file);
           }
           if (slot.rec === rec) { slot.rec = null; if (liveStream) startLiveSlot(slot); }
         };
