@@ -1537,9 +1537,9 @@
         return Boolean(o && !o.classList.contains('hidden'));
       }
 
-      // If the clip is ready while the GOAL screen is up, give the celebration a few
+      // If the clip is ready while the GOAL screen is up, give the celebration 2
       // seconds, then cut to the replay. The goal anthem keeps playing over the clip.
-      const MIN_GOAL_SCREEN_MS = 4000;
+      const MIN_GOAL_SCREEN_MS = 2000;
       let replayCutTimer = null;
       function replayBusy() {
         const o = document.getElementById('replay-overlay');
