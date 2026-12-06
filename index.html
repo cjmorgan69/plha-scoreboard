@@ -200,6 +200,55 @@
       body:not(.display-mode) #disp-footer > div:last-child { display: none; }
     }
 
+    /* Camera phone on its side while filming: the picture fills the screen and smaller,
+       see-through buttons float over the edges (home left, away right, replay at the bottom) */
+    @media (orientation: landscape) and (max-height: 600px) {
+      body.cam-live { overflow: hidden; }
+      body.cam-live #camera-panel { padding: 0 !important; min-height: 0; }
+      body.cam-live #cam-title, body.cam-live #cam-help, body.cam-live #cam-stop, body.cam-live #cam-status,
+      body.cam-live #camera-panel > details, body.cam-live #cam-saved, body.cam-live #cam-live-stop { display: none !important; }
+      body.cam-live #cam-live-box {
+        position: fixed; inset: 0; z-index: 10; max-width: none; width: 100vw; height: 100vh; height: 100dvh;
+        aspect-ratio: auto !important; border-radius: 0; box-shadow: none; --tw-ring-shadow: 0 0 #0000;
+      }
+      body.cam-live #cam-live-box video, body.cam-live #cam-live-box canvas { object-fit: contain; }
+      body.cam-live #cam-live-badge { top: max(env(safe-area-inset-top), 8px); left: max(env(safe-area-inset-left), 10px); }
+      body.cam-live #cam-peer-status { position: fixed; z-index: 20; top: max(env(safe-area-inset-top), 8px); right: max(env(safe-area-inset-right), 10px); padding: 3px 9px; font-size: 10px; opacity: 0.85; }
+      /* score and clock: top middle; zoom just under it */
+      body.cam-live #cam-score { display: contents; }
+      body.cam-live #cam-score-grid { display: contents; }
+      body.cam-live #cam-score-line {
+        position: fixed; z-index: 20; top: max(env(safe-area-inset-top), 6px); left: 50%; transform: translateX(-50%);
+        margin: 0; gap: 14px; padding: 3px 12px; border-radius: 999px; background: rgba(0,0,0,0.55); white-space: nowrap;
+      }
+      body.cam-live #cam-score-line > div { font-size: 15px; line-height: 1.2; }
+      body.cam-live #cam-zoom {
+        position: fixed; z-index: 20; top: calc(max(env(safe-area-inset-top), 6px) + 34px); left: 50%; transform: translateX(-50%);
+        width: min(46vw, 340px); max-width: none; padding: 3px 6px; border-radius: 999px; background: rgba(0,0,0,0.45);
+      }
+      body.cam-live #cam-zoom button { height: 30px; width: 30px; font-size: 16px; }
+      body.cam-live #cam-zoom #cam-zoom-label { width: 46px; height: auto; padding: 3px 0; font-size: 12px; }
+      /* team columns on the left and right edges */
+      body.cam-live #cam-home-row, body.cam-live #cam-away-row,
+      body.cam-live #cam-home-sc, body.cam-live #cam-away-sc { position: fixed; z-index: 20; width: 132px; }
+      body.cam-live #cam-home-row, body.cam-live #cam-home-sc { left: max(env(safe-area-inset-left), 10px); }
+      body.cam-live #cam-away-row, body.cam-live #cam-away-sc { right: max(env(safe-area-inset-right), 10px); }
+      body.cam-live #cam-home-row, body.cam-live #cam-away-row { top: calc(50% - 50px); }
+      body.cam-live #cam-home-sc, body.cam-live #cam-away-sc { top: calc(50% + 8px); padding: 6px 4px; font-size: 10px; line-height: 1.15; background: rgba(0,0,0,0.5); }
+      body.cam-live #cam-home-goal, body.cam-live #cam-away-goal { padding: 8px 2px; font-size: 12px; line-height: 1.1; opacity: 0.88; }
+      body.cam-live #cam-home-minus, body.cam-live #cam-away-minus { padding: 0 9px; font-size: 12px; background: rgba(15,23,42,0.7); }
+      /* replay buttons and clock along the bottom */
+      body.cam-live #cam-live-send, body.cam-live #cam-live-now, body.cam-live #cam-clock-toggle {
+        position: fixed; z-index: 20; bottom: max(env(safe-area-inset-bottom), 10px); max-width: none; margin: 0;
+      }
+      body.cam-live #cam-live-send { left: 50%; transform: translateX(-50%); width: 210px; padding: 8px 6px; border-radius: 16px; opacity: 0.92; }
+      body.cam-live #cam-live-send > span:first-child { font-size: 16px; }
+      body.cam-live #cam-live-send > span:last-child { display: none; }
+      body.cam-live #cam-live-now { left: calc(50% - 105px - 10px - 132px); width: 132px; padding: 8px 4px; font-size: 12px; border-radius: 14px; background: rgba(15,23,42,0.75); }
+      body.cam-live #cam-live-now > span { display: none; }
+      body.cam-live #cam-clock-toggle { left: calc(50% + 105px + 10px); width: 132px; padding: 8px 4px; font-size: 12px; border-radius: 14px; opacity: 0.88; }
+    }
+
     #setup-details > summary::-webkit-details-marker { display: none; }
 
     #room-qr-small svg, #room-qr-large svg { width: 100%; height: 100%; display: block; }
@@ -306,7 +355,7 @@
   <!-- Main Workspace -->
   <!-- Camera operator page (?view=camera) -->
   <section id="camera-panel" class="hidden min-h-screen flex-col items-center justify-center gap-5 p-6 text-center" style="padding-top: max(env(safe-area-inset-top), 1.5rem);">
-    <div class="text-xs font-extrabold uppercase tracking-[0.25em] text-amber-400">PLHA Replay Camera</div>
+    <div id="cam-title" class="text-xs font-extrabold uppercase tracking-[0.25em] text-amber-400">PLHA Replay Camera</div>
     <div id="cam-peer-status" class="rounded-full bg-slate-800 px-3 py-1 text-xs font-bold text-slate-300">Connecting…</div>
     <!-- Live replay camera: films all the time, one tap sends the last few seconds -->
     <div id="cam-live-box" class="relative w-full max-w-sm overflow-hidden rounded-3xl bg-black ring-1 ring-slate-700" style="aspect-ratio: 16 / 9; touch-action: none;">
@@ -334,16 +383,16 @@
     <button id="cam-live-now" type="button" disabled class="w-full max-w-sm rounded-2xl bg-slate-800 py-3 text-base font-black uppercase tracking-wide text-white ring-1 ring-slate-600 active:scale-[0.98] disabled:opacity-40">▶ Replay Now <span class="text-xs font-semibold normal-case text-slate-400">(plays straight away, no goal)</span></button>
     <!-- Score panel, so one person can film and keep score without leaving this page -->
     <div id="cam-score" class="w-full max-w-sm rounded-2xl bg-slate-900/80 p-3 ring-1 ring-slate-800">
-      <div class="mb-2 flex items-center justify-between gap-2">
+      <div id="cam-score-line" class="mb-2 flex items-center justify-between gap-2">
         <div class="font-scoreboard text-lg font-bold text-white"><span id="cam-home-name">HOME</span> <span id="cam-home-score" class="text-amber-400">0</span> – <span id="cam-away-score" class="text-red-400">0</span> <span id="cam-away-name">AWAY</span></div>
         <div class="font-scoreboard text-lg font-bold text-slate-300"><span id="cam-quarter">Q1</span> <span id="cam-clock">15:00</span></div>
       </div>
-      <div class="grid grid-cols-2 gap-2">
-        <div class="flex gap-1.5">
+      <div id="cam-score-grid" class="grid grid-cols-2 gap-2">
+        <div id="cam-home-row" class="flex gap-1.5">
           <button id="cam-home-goal" type="button" class="flex-1 rounded-xl bg-amber-500 py-3 text-sm font-black uppercase text-slate-950 active:scale-[0.97]">+1 <span id="cam-home-btn">Home</span></button>
           <button id="cam-home-minus" type="button" class="rounded-xl bg-slate-800 px-3 text-sm font-bold text-slate-300 ring-1 ring-slate-700">−1</button>
         </div>
-        <div class="flex gap-1.5">
+        <div id="cam-away-row" class="flex gap-1.5">
           <button id="cam-away-goal" type="button" class="flex-1 rounded-xl bg-red-500 py-3 text-sm font-black uppercase text-white active:scale-[0.97]">+1 <span id="cam-away-btn">Away</span></button>
           <button id="cam-away-minus" type="button" class="rounded-xl bg-slate-800 px-3 text-sm font-bold text-slate-300 ring-1 ring-slate-700">−1</button>
         </div>
@@ -373,7 +422,7 @@
     </details>
     <div id="cam-status" class="min-h-[1.5rem] text-sm font-bold text-slate-300"></div>
     <button id="cam-stop" type="button" class="rounded-xl bg-slate-900 px-5 py-2.5 text-sm font-bold text-slate-300 ring-1 ring-slate-700">Stop Replay on Screens</button>
-    <p class="max-w-sm text-xs leading-relaxed text-slate-500">Clips go to the scoreboards and wait. They play after the next goal is added on the scorer's phone, or when the scorer taps Play. Only the last 7 seconds are shown.</p>
+    <p id="cam-help" class="max-w-sm text-xs leading-relaxed text-slate-500">Clips go to the scoreboards and wait. They play after the next goal is added on the scorer's phone, or when the scorer taps Play. Only the last 7 seconds are shown.</p>
   </section>
 
   <!-- Floating "camera clip ready" badge (controller only) -->
@@ -2247,6 +2296,7 @@
         }, LIVE_MAX_MS / 2);
         clearInterval(liveTicker);
         liveTicker = setInterval(liveTick, 500);
+        document.body.classList.add('cam-live');
         document.getElementById('cam-live-start').classList.add('hidden');
         document.getElementById('cam-live-badge').classList.remove('hidden');
         document.getElementById('cam-live-badge').classList.add('flex');
@@ -2259,6 +2309,7 @@
         const stream = liveStream;
         liveStream = null;
         stopLiveZoom();
+        document.body.classList.remove('cam-live');
         liveSlots.forEach((slot) => { const r = slot.rec; slot.rec = null; if (r && r.state !== 'inactive') { try { r.stop(); } catch (e) {} } });
         liveSlots = [];
         if (stream) stream.getTracks().forEach((t) => { try { t.stop(); } catch (e) {} });
