@@ -324,6 +324,26 @@
       <span class="text-2xl font-black uppercase tracking-wide">⚽ Send Goal Replay</span>
       <span class="text-xs font-semibold text-rose-100">Sends the last 7 seconds</span>
     </button>
+    <!-- Score panel, so one person can film and keep score without leaving this page -->
+    <div id="cam-score" class="w-full max-w-sm rounded-2xl bg-slate-900/80 p-3 ring-1 ring-slate-800">
+      <div class="mb-2 flex items-center justify-between gap-2">
+        <div class="font-scoreboard text-lg font-bold text-white"><span id="cam-home-name">HOME</span> <span id="cam-home-score" class="text-amber-400">0</span> – <span id="cam-away-score" class="text-red-400">0</span> <span id="cam-away-name">AWAY</span></div>
+        <div class="font-scoreboard text-lg font-bold text-slate-300"><span id="cam-quarter">Q1</span> <span id="cam-clock">15:00</span></div>
+      </div>
+      <div class="grid grid-cols-2 gap-2">
+        <div class="flex gap-1.5">
+          <button id="cam-home-goal" type="button" class="flex-1 rounded-xl bg-amber-500 py-3 text-sm font-black uppercase text-slate-950 active:scale-[0.97]">+1 <span id="cam-home-btn">Home</span></button>
+          <button id="cam-home-minus" type="button" class="rounded-xl bg-slate-800 px-3 text-sm font-bold text-slate-300 ring-1 ring-slate-700">−1</button>
+        </div>
+        <div class="flex gap-1.5">
+          <button id="cam-away-goal" type="button" class="flex-1 rounded-xl bg-red-500 py-3 text-sm font-black uppercase text-white active:scale-[0.97]">+1 <span id="cam-away-btn">Away</span></button>
+          <button id="cam-away-minus" type="button" class="rounded-xl bg-slate-800 px-3 text-sm font-bold text-slate-300 ring-1 ring-slate-700">−1</button>
+        </div>
+        <button id="cam-home-sc" type="button" class="rounded-xl border border-amber-500/50 bg-amber-500/10 py-2.5 text-xs font-black uppercase text-amber-300">⚡ Short Corner <span id="cam-home-sc-name">Home</span></button>
+        <button id="cam-away-sc" type="button" class="rounded-xl border border-amber-500/50 bg-amber-500/10 py-2.5 text-xs font-black uppercase text-amber-300">⚡ Short Corner <span id="cam-away-sc-name">Away</span></button>
+        <button id="cam-clock-toggle" type="button" class="col-span-2 rounded-xl bg-emerald-500 py-2.5 text-sm font-black uppercase text-slate-950">▶ Start Clock</button>
+      </div>
+    </div>
     <button id="cam-live-stop" type="button" class="hidden text-xs font-bold text-slate-400 underline">Turn camera off</button>
     <div id="cam-saved" class="hidden w-full max-w-sm rounded-2xl bg-slate-900/80 p-3 text-left ring-1 ring-slate-800">
       <div class="mb-2 text-xs font-extrabold uppercase tracking-widest text-slate-400">Recent replays</div>
@@ -993,7 +1013,8 @@
       }
 
       function saveAndBroadcast(skipBroadcast) {
-        const broadcasting = !skipBroadcast && !DISPLAY_LOCKED && !CAMERA_MODE;
+        // Camera phones can change the score from their score panel (they hold the control key)
+        const broadcasting = !skipBroadcast && !DISPLAY_LOCKED && (!CAMERA_MODE || canControl());
         if (broadcasting) {
           // Always newer than the last update seen, so other devices never treat it as stale
           state.updatedAt = Math.max(Date.now(), lastRemoteUpdatedAt + 1);
@@ -3030,6 +3051,7 @@
       // 8. RENDERING & UI UPDATES
       // ==========================================
       function renderClockOnly() {
+        renderCameraScore();
         const formatted = formatTime(state.secondsRemaining);
         document.getElementById('disp-clock').textContent = formatted;
         document.getElementById('ctrl-clock-display').textContent = formatted;
@@ -3096,7 +3118,36 @@
         }
       }
 
+      function renderCameraScore() {
+        if (!CAMERA_MODE) return;
+        const home = DEFAULT_CLUBS[state.homeClub] || DEFAULT_CLUBS.panthers;
+        const away = DEFAULT_CLUBS[state.awayClub] || DEFAULT_CLUBS.marauders;
+        const set = (id, text) => { const el = document.getElementById(id); if (el) el.textContent = text; };
+        set('cam-home-name', home.name.slice(0, 3).toUpperCase());
+        set('cam-away-name', away.name.slice(0, 3).toUpperCase());
+        set('cam-home-btn', home.name);
+        set('cam-away-btn', away.name);
+        set('cam-home-sc-name', home.name);
+        set('cam-away-sc-name', away.name);
+        set('cam-home-score', state.homeScore);
+        set('cam-away-score', state.awayScore);
+        set('cam-quarter', state.quarter);
+        set('cam-clock', formatTime(state.secondsRemaining));
+        const clockBtn = document.getElementById('cam-clock-toggle');
+        if (clockBtn) {
+          clockBtn.textContent = state.clockRunning ? '⏸ Pause Clock' : '▶ Start Clock';
+          clockBtn.className = 'col-span-2 rounded-xl py-2.5 text-sm font-black uppercase text-slate-950 ' + (state.clockRunning ? 'bg-amber-500' : 'bg-emerald-500');
+        }
+        const sc = (id, side) => {
+          const el = document.getElementById(id);
+          if (el) el.classList.toggle('ring-2', Boolean(state.shortCornerActive && state.shortCornerTeam === side));
+        };
+        sc('cam-home-sc', 'home');
+        sc('cam-away-sc', 'away');
+      }
+
       function renderAll() {
+        renderCameraScore();
         const home = DEFAULT_CLUBS[state.homeClub] || DEFAULT_CLUBS.panthers;
         const away = DEFAULT_CLUBS[state.awayClub] || DEFAULT_CLUBS.marauders;
 
@@ -3521,6 +3572,25 @@
         });
         document.getElementById('cam-stop').addEventListener('click', stopReplayEverywhere);
         document.getElementById('cam-live-start').addEventListener('click', startLiveCamera);
+        document.getElementById('cam-home-goal').addEventListener('click', () => triggerGoal('home'));
+        document.getElementById('cam-away-goal').addEventListener('click', () => triggerGoal('away'));
+        document.getElementById('cam-home-minus').addEventListener('click', () => {
+          state.homeScore = Math.max(0, state.homeScore - 1);
+          saveAndBroadcast();
+          renderAll();
+        });
+        document.getElementById('cam-away-minus').addEventListener('click', () => {
+          state.awayScore = Math.max(0, state.awayScore - 1);
+          saveAndBroadcast();
+          renderAll();
+        });
+        document.getElementById('cam-home-sc').addEventListener('click', () => triggerShortCorner('home'));
+        document.getElementById('cam-away-sc').addEventListener('click', () => triggerShortCorner('away'));
+        document.getElementById('cam-clock-toggle').addEventListener('click', () => {
+          state.clockRunning = !state.clockRunning;
+          saveAndBroadcast();
+          renderClockOnly();
+        });
         document.getElementById('cam-live-send').addEventListener('click', sendLiveReplay);
         document.getElementById('cam-live-stop').addEventListener('click', () => stopLiveCamera(false));
         // Phones stop the camera when the page is hidden; offer to start it again
