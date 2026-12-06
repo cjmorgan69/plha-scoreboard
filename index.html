@@ -308,15 +308,36 @@
   <section id="camera-panel" class="hidden min-h-screen flex-col items-center justify-center gap-5 p-6 text-center" style="padding-top: max(env(safe-area-inset-top), 1.5rem);">
     <div class="text-xs font-extrabold uppercase tracking-[0.25em] text-amber-400">PLHA Replay Camera</div>
     <div id="cam-peer-status" class="rounded-full bg-slate-800 px-3 py-1 text-xs font-bold text-slate-300">Connecting…</div>
-    <label class="flex w-full max-w-sm cursor-pointer flex-col items-center gap-1 rounded-3xl bg-rose-600 py-10 text-white shadow-2xl shadow-rose-900/50 active:scale-[0.98]">
-      <span class="text-5xl leading-none">●</span>
-      <span class="text-2xl font-black uppercase tracking-wide">Record Replay</span>
-      <input id="cam-record" type="file" accept="video/*" capture="environment" class="hidden" />
-    </label>
-    <label class="w-full max-w-sm cursor-pointer rounded-2xl bg-slate-800 py-4 text-base font-bold text-white ring-1 ring-slate-700">
-      Send Clip from Photos
-      <input id="cam-pick" type="file" accept="video/*" class="hidden" />
-    </label>
+    <!-- Live replay camera: films all the time, one tap sends the last few seconds -->
+    <div class="relative w-full max-w-sm overflow-hidden rounded-3xl bg-black ring-1 ring-slate-700" style="aspect-ratio: 16 / 9;">
+      <video id="cam-live" class="h-full w-full object-cover" autoplay playsinline webkit-playsinline muted></video>
+      <div id="cam-live-badge" class="absolute left-3 top-3 hidden items-center gap-1.5 rounded-full bg-black/70 px-2.5 py-1 text-xs font-bold text-white">
+        <span class="h-2 w-2 animate-pulse rounded-full bg-rose-500"></span><span id="cam-live-text">Filming</span>
+      </div>
+      <button id="cam-live-start" type="button" class="absolute inset-0 flex flex-col items-center justify-center gap-1 bg-slate-900/80 text-white">
+        <span class="text-4xl leading-none">📹</span>
+        <span class="text-lg font-black uppercase tracking-wide">Start Replay Camera</span>
+        <span class="text-xs font-semibold text-slate-300">Films all the time · nothing is sent until you tap</span>
+      </button>
+    </div>
+    <button id="cam-live-send" type="button" disabled class="flex w-full max-w-sm flex-col items-center gap-1 rounded-3xl bg-rose-600 py-8 text-white shadow-2xl shadow-rose-900/50 active:scale-[0.98] disabled:opacity-40">
+      <span class="text-2xl font-black uppercase tracking-wide">⚽ Send Goal Replay</span>
+      <span class="text-xs font-semibold text-rose-100">Sends the last 7 seconds</span>
+    </button>
+    <button id="cam-live-stop" type="button" class="hidden text-xs font-bold text-slate-400 underline">Turn camera off</button>
+    <details class="w-full max-w-sm text-left">
+      <summary class="cursor-pointer text-center text-xs font-bold text-slate-400">Other ways to send a clip</summary>
+      <div class="mt-3 flex flex-col gap-2">
+        <label class="w-full cursor-pointer rounded-2xl bg-slate-800 py-3 text-center text-sm font-bold text-white ring-1 ring-slate-700">
+          ● Record with the Camera app
+          <input id="cam-record" type="file" accept="video/*" capture="environment" class="hidden" />
+        </label>
+        <label class="w-full cursor-pointer rounded-2xl bg-slate-800 py-3 text-center text-sm font-bold text-white ring-1 ring-slate-700">
+          Send Clip from Photos
+          <input id="cam-pick" type="file" accept="video/*" class="hidden" />
+        </label>
+      </div>
+    </details>
     <div id="cam-status" class="min-h-[1.5rem] text-sm font-bold text-slate-300"></div>
     <button id="cam-stop" type="button" class="rounded-xl bg-slate-900 px-5 py-2.5 text-sm font-bold text-slate-300 ring-1 ring-slate-700">Stop Replay on Screens</button>
     <p class="max-w-sm text-xs leading-relaxed text-slate-500">Clips go to the scoreboards and wait. They play after the next goal is added on the scorer's phone, or when the scorer taps Play. Only the last 7 seconds are shown.</p>
@@ -1905,6 +1926,146 @@
         sendReplay(file);
       }
 
+      // ---------- Live replay camera (camera page) ----------
+      // Two recorders film the same camera, restarting in turn, so at any moment one of
+      // them holds at least ~7.5 s of footage. "Send Goal Replay" stops that one and sends
+      // it (screens show its last 7 s); it then starts again. 720p at 2 Mbit/s keeps
+      // clips around 2-3 MB, so they upload far faster than camera-app videos.
+      const LIVE_MIN_MS = 7500;   // footage the other recorder must hold before one restarts
+      const LIVE_MAX_MS = 14000;  // a recorder restarts after about this long
+      const LIVE_SOLO_MAX_MS = 20000; // if the phone can only run one recorder
+      const LIVE_BITRATE = 2000000;
+      let liveStream = null;
+      let liveMime = '';
+      let liveSlots = [];
+      let liveTicker = null;
+      let liveSolo = false;
+
+      function pickLiveMime() {
+        if (typeof MediaRecorder === 'undefined') return null;
+        const options = ['video/mp4;codecs=avc1.42E01F', 'video/mp4', 'video/webm;codecs=vp8', 'video/webm'];
+        for (const m of options) { try { if (MediaRecorder.isTypeSupported(m)) return m; } catch (e) {} }
+        return '';
+      }
+
+      function startLiveSlot(slot) {
+        if (!liveStream) return false;
+        let rec;
+        try {
+          rec = new MediaRecorder(liveStream, liveMime ? { mimeType: liveMime, videoBitsPerSecond: LIVE_BITRATE } : { videoBitsPerSecond: LIVE_BITRATE });
+        } catch (e) { return false; }
+        const chunks = [];
+        rec.ondataavailable = (e) => { if (e.data && e.data.size) chunks.push(e.data); };
+        rec.onstop = () => {
+          if (rec._send) {
+            const type = (rec.mimeType || liveMime || 'video/mp4').split(';')[0];
+            const blob = new Blob(chunks, { type: type });
+            const ext = type.indexOf('webm') !== -1 ? 'webm' : 'mp4';
+            sendReplay(new File([blob], 'live-replay.' + ext, { type: type }));
+          }
+          if (slot.rec === rec) { slot.rec = null; if (liveStream) startLiveSlot(slot); }
+        };
+        try { rec.start(); } catch (e) { return false; }
+        slot.rec = rec;
+        slot.startedAt = Date.now();
+        return true;
+      }
+
+      function liveAge(slot) { return slot.rec && slot.rec.state === 'recording' ? Date.now() - slot.startedAt : -1; }
+
+      function liveTick() {
+        if (!liveStream) return;
+        const ages = liveSlots.map(liveAge);
+        liveSlots.forEach((slot, i) => {
+          const age = ages[i];
+          if (age < 0) return;
+          const other = liveSlots.length > 1 ? ages[1 - i] : -1;
+          const restart = liveSolo ? age >= LIVE_SOLO_MAX_MS : (age >= LIVE_MAX_MS && other >= LIVE_MIN_MS);
+          if (restart) { try { slot.rec.stop(); } catch (e) {} } // onstop starts it again
+        });
+        const best = Math.max.apply(null, ages);
+        const ready = Math.min(7, Math.floor(Math.max(0, best) / 1000));
+        const text = document.getElementById('cam-live-text');
+        if (text) text.textContent = ready >= 7 ? 'Filming · last 7 s ready' : 'Filming · ' + ready + ' s ready';
+        const send = document.getElementById('cam-live-send');
+        if (send && !send._cooldown) send.disabled = best < 2000;
+      }
+
+      async function startLiveCamera() {
+        if (liveStream) return;
+        liveMime = pickLiveMime();
+        if (liveMime === null || !navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+          showToast('This phone cannot film inside the app. Use "Other ways to send a clip".', 'rose');
+          return;
+        }
+        try {
+          liveStream = await navigator.mediaDevices.getUserMedia({
+            audio: false,
+            video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 30, max: 30 } }
+          });
+        } catch (e) {
+          liveStream = null;
+          showToast('Camera blocked. Allow camera access for this site, then tap Start again.', 'rose');
+          return;
+        }
+        const preview = document.getElementById('cam-live');
+        preview.srcObject = liveStream;
+        try { await preview.play(); } catch (e) {}
+        liveStream.getVideoTracks().forEach((t) => { t.onended = () => stopLiveCamera(true); });
+        liveSlots = [{ rec: null, startedAt: 0 }, { rec: null, startedAt: 0 }];
+        liveSolo = false;
+        if (!startLiveSlot(liveSlots[0])) { stopLiveCamera(); showToast('This phone cannot record video in the app.', 'rose'); return; }
+        // Second recorder starts half-way, so their restarts take turns
+        setTimeout(() => {
+          if (!liveStream) return;
+          if (!startLiveSlot(liveSlots[1])) { liveSolo = true; liveSlots = [liveSlots[0]]; }
+        }, LIVE_MAX_MS / 2);
+        clearInterval(liveTicker);
+        liveTicker = setInterval(liveTick, 500);
+        document.getElementById('cam-live-start').classList.add('hidden');
+        document.getElementById('cam-live-badge').classList.remove('hidden');
+        document.getElementById('cam-live-badge').classList.add('flex');
+        document.getElementById('cam-live-stop').classList.remove('hidden');
+        keepAwake();
+      }
+
+      function stopLiveCamera(interrupted) {
+        clearInterval(liveTicker);
+        const stream = liveStream;
+        liveStream = null;
+        liveSlots.forEach((slot) => { const r = slot.rec; slot.rec = null; if (r && r.state !== 'inactive') { try { r.stop(); } catch (e) {} } });
+        liveSlots = [];
+        if (stream) stream.getTracks().forEach((t) => { try { t.stop(); } catch (e) {} });
+        const preview = document.getElementById('cam-live');
+        if (preview) preview.srcObject = null;
+        const start = document.getElementById('cam-live-start');
+        if (start) start.classList.remove('hidden');
+        const badge = document.getElementById('cam-live-badge');
+        if (badge) { badge.classList.add('hidden'); badge.classList.remove('flex'); }
+        const stop = document.getElementById('cam-live-stop');
+        if (stop) stop.classList.add('hidden');
+        const send = document.getElementById('cam-live-send');
+        if (send) send.disabled = true;
+        if (interrupted) showToast('Camera paused. Tap Start Replay Camera to film again.', 'amber');
+      }
+
+      function sendLiveReplay() {
+        if (!liveStream) return;
+        // The recorder that has been running longest holds the most footage
+        const active = liveSlots.filter((s) => liveAge(s) >= 0).sort((a, b) => a.startedAt - b.startedAt);
+        const slot = active[0];
+        if (!slot) return;
+        if (!peerConnections.some((c) => c && c.open) && !cloudReady) {
+          showToast('Not connected to the scoreboard yet', 'amber');
+          return;
+        }
+        const send = document.getElementById('cam-live-send');
+        if (send) { send.disabled = true; send._cooldown = true; setTimeout(() => { send._cooldown = false; }, 2000); }
+        slot.rec._send = true;
+        try { slot.rec.stop(); } catch (e) {}
+        setReplayStatus('Preparing replay…');
+      }
+
       // When a clip ends: if the anthem is still going, go back to the GOAL screen until it finishes
       function finishReplay() {
         hideReplay();
@@ -3298,6 +3459,14 @@
           e.target.value = '';
         });
         document.getElementById('cam-stop').addEventListener('click', stopReplayEverywhere);
+        document.getElementById('cam-live-start').addEventListener('click', startLiveCamera);
+        document.getElementById('cam-live-send').addEventListener('click', sendLiveReplay);
+        document.getElementById('cam-live-stop').addEventListener('click', () => stopLiveCamera(false));
+        // Phones stop the camera when the page is hidden; offer to start it again
+        document.addEventListener('visibilitychange', () => {
+          if (document.visibilityState === 'visible' && liveStream &&
+              liveStream.getVideoTracks().some((t) => t.readyState === 'ended')) stopLiveCamera(true);
+        });
         document.getElementById('btn-play-armed').addEventListener('click', playArmedEverywhere);
         document.getElementById('armed-play').addEventListener('click', playArmedEverywhere);
         document.getElementById('armed-dismiss').addEventListener('click', () => {
