@@ -1106,7 +1106,13 @@
 
       function unlockSound() {
         unlockReplayVideo();
-        ensureAudioContext();
+        const ctx = ensureAudioContext();
+        if (IS_IOS) {
+          // On iPhones anthems use Web Audio, so the <audio> player needn't be unlocked
+          if (ctx && ctx.state !== 'running') ctx.resume().then(predecodeTracks).catch(() => {});
+          else predecodeTracks();
+          return;
+        }
         if (sharedAudioUnlocked) return;
         try {
           if (!sharedAudio) { sharedAudio = new Audio(); sharedAudio.preload = 'auto'; sharedAudio.setAttribute('playsinline', ''); }
@@ -1132,7 +1138,70 @@
         return audioCtx;
       }
 
+      // iPhones/iPads run only one media player at a time, so an anthem in an <audio> player
+      // stopped the replay video from starting. There, anthems play through Web Audio
+      // instead, which leaves the video player free.
+      const IS_IOS = /iP(hone|od|ad)/.test(navigator.platform || '') ||
+        (/Mac/.test(navigator.userAgent) && 'ontouchend' in document);
+      // Let Web Audio play even with the ring/silent switch on (newer iOS)
+      try { if (IS_IOS && navigator.audioSession) navigator.audioSession.type = 'playback'; } catch (e) {}
+      const decodedTracks = new Map(); // track src -> decoded audio
+      let activeTrack = null;          // { source, gain } while a Web Audio track plays
+      function decodeTrack(ctx, src) {
+        if (!decodedTracks.has(src)) {
+          const job = fetch(src)
+            .then((r) => r.arrayBuffer())
+            .then((buf) => new Promise((res, rej) => {
+              const p = ctx.decodeAudioData(buf, res, rej);
+              if (p && p.then) p.then(res, rej);
+            }));
+          job.catch(() => decodedTracks.delete(src));
+          decodedTracks.set(src, job);
+        }
+        return decodedTracks.get(src);
+      }
+      // Decode the two teams' tracks ahead of time once sound is unlocked
+      function predecodeTracks() {
+        if (!IS_IOS || !audioCtx || audioCtx.state !== 'running') return;
+        [state.homeClub, state.awayClub].forEach((id) => {
+          const c = DEFAULT_CLUBS[id];
+          if (!c) return;
+          [c.defaultAudio, c.shortCornerAudio].forEach((src) => { if (src) decodeTrack(audioCtx, src).catch(() => {}); });
+        });
+      }
+      async function playTrackWebAudio(src, label, onEnded) {
+        const ctx = ensureAudioContext();
+        if (!ctx || ctx.state !== 'running') return false;
+        const token = ++audioPlayToken;
+        let buffer;
+        try { buffer = await decodeTrack(ctx, src); } catch (e) { return false; }
+        if (token !== audioPlayToken) return true; // stopped or replaced while loading
+        const source = ctx.createBufferSource();
+        source.buffer = buffer;
+        const gain = ctx.createGain();
+        gain.gain.value = Math.max(0, Math.min(1, state.volume));
+        source.connect(gain);
+        gain.connect(ctx.destination);
+        activeTrack = { source: source, gain: gain };
+        const ms = Math.ceil(buffer.duration * 1000) + 300;
+        showAudioIndicator(label, ms);
+        source.onended = () => {
+          if (!activeTrack || activeTrack.source !== source) return; // stopped on purpose
+          activeTrack = null;
+          hideAudioIndicator();
+          if (onEnded) onEnded();
+        };
+        source.start();
+        return true;
+      }
+
       function stopAllAudio() {
+        audioPlayToken++;
+        if (activeTrack) {
+          const t = activeTrack;
+          activeTrack = null;
+          try { t.source.stop(); } catch (e) {}
+        }
         if (activeHtmlAudio) {
           try {
             activeHtmlAudio.pause();
@@ -1186,6 +1255,7 @@
         const customUrl = await loadCustomAudioBlob(slotId);
         const builtInAudio = DEFAULT_CLUBS[slotId] && DEFAULT_CLUBS[slotId].defaultAudio;
         const audioSrc = overrideSrc || customUrl || builtInAudio;
+        if (audioSrc && IS_IOS && await playTrackWebAudio(audioSrc, label, onEnded)) return true;
         if (audioSrc) {
           try {
             const audio = sharedAudio || new Audio();
@@ -3138,6 +3208,7 @@
         document.getElementById('volume-slider').addEventListener('input', (e) => {
           state.volume = parseInt(e.target.value, 10) / 100;
           if (activeHtmlAudio) activeHtmlAudio.volume = state.volume;
+          if (activeTrack) activeTrack.gain.gain.value = state.volume;
           document.getElementById('volume-label').textContent = e.target.value + '%';
           saveAndBroadcast();
         });
