@@ -1075,6 +1075,27 @@
       // ==========================================
       let audioCtx = null;
       let activeHtmlAudio = null;
+
+      // iPhones only let a page make sound from an audio player that was first started by a
+      // tap. So one shared player is started (silently) on the first tap anywhere, or on
+      // Enable Sound, and every anthem then plays through that same player.
+      const SILENT_CLIP = 'data:audio/wav;base64,UklGRrQBAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YZABAACAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICA';
+      let sharedAudio = null;
+      let sharedAudioUnlocked = false;
+      let audioPlayToken = 0;
+      function unlockSound() {
+        ensureAudioContext();
+        if (sharedAudioUnlocked) return;
+        try {
+          if (!sharedAudio) { sharedAudio = new Audio(); sharedAudio.preload = 'auto'; sharedAudio.setAttribute('playsinline', ''); }
+          if (activeHtmlAudio === sharedAudio) return; // an anthem is already playing through it
+          sharedAudio.src = SILENT_CLIP;
+          const p = sharedAudio.play();
+          if (p && p.then) p.then(() => { sharedAudioUnlocked = true; }).catch(() => {});
+          else sharedAudioUnlocked = true;
+        } catch (e) {}
+      }
+      ['touchend', 'click', 'keydown'].forEach((evName) => document.addEventListener(evName, unlockSound, { capture: true, passive: true }));
       let activeOscillators = [];
       let audioIndicatorTimer = null;
 
@@ -1145,10 +1166,15 @@
         const audioSrc = overrideSrc || customUrl || builtInAudio;
         if (audioSrc) {
           try {
-            const audio = new Audio(audioSrc);
+            const audio = sharedAudio || new Audio();
+            const token = ++audioPlayToken;
+            audio.onloadedmetadata = null;
+            audio.onended = null;
+            audio.src = audioSrc;
             audio.volume = Math.max(0, Math.min(1, state.volume));
             activeHtmlAudio = audio;
-            audio.addEventListener('loadedmetadata', () => {
+            audio.onloadedmetadata = () => {
+              if (token !== audioPlayToken) return;
               if (isFinite(audio.duration) && audio.duration > 0) {
                 const ms = Math.ceil(audio.duration * 1000) + 300;
                 showAudioIndicator(label, ms);
@@ -1157,11 +1183,12 @@
                   goalTimeout = setTimeout(onEnded, ms);
                 }
               }
-            });
-            audio.addEventListener('ended', () => {
+            };
+            audio.onended = () => {
+              if (token !== audioPlayToken) return;
               hideAudioIndicator();
               if (onEnded) onEnded();
-            });
+            };
             await audio.play();
             return true;
           } catch (e) {
@@ -2953,9 +2980,10 @@
             document.exitFullscreen().catch(() => {});
           }
         });
-        document.getElementById('display-audio-unlock-btn').addEventListener('click', () => {
-          ensureAudioContext();
-          showToast('Stadium audio unlocked on this display!', 'emerald');
+        document.getElementById('display-audio-unlock-btn').addEventListener('click', (e) => {
+          unlockSound();
+          e.currentTarget.textContent = 'Sound On ✓';
+          showToast('Sound is on for this screen. Turn off silent mode and turn the volume up.', 'emerald');
         });
 
         // Team & Grade Selectors
