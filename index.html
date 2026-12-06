@@ -344,6 +344,7 @@
         <button id="cam-clock-toggle" type="button" class="col-span-2 rounded-xl bg-emerald-500 py-2.5 text-sm font-black uppercase text-slate-950">▶ Start Clock</button>
       </div>
     </div>
+    <button id="cam-live-now" type="button" disabled class="w-full max-w-sm rounded-2xl bg-slate-800 py-3 text-base font-black uppercase tracking-wide text-white ring-1 ring-slate-600 active:scale-[0.98] disabled:opacity-40">▶ Replay Now <span class="text-xs font-semibold normal-case text-slate-400">(plays straight away, no goal)</span></button>
     <button id="cam-live-stop" type="button" class="hidden text-xs font-bold text-slate-400 underline">Turn camera off</button>
     <div id="cam-saved" class="hidden w-full max-w-sm rounded-2xl bg-slate-900/80 p-3 text-left ring-1 ring-slate-800">
       <div class="mb-2 text-xs font-extrabold uppercase tracking-widest text-slate-400">Recent replays</div>
@@ -963,6 +964,7 @@
         quarterDuration: 900,
         secondsRemaining: 900,
         clockRunning: false,
+        clockStartedAt: null, // when the clock was last started (ms); time left = secondsRemaining - elapsed
         shortCornerActive: false,
         shortCornerTeam: null, // 'home' | 'away' | null
         shortCornerPreset: 'sc_tension',
@@ -1601,23 +1603,56 @@
         return String(m).padStart(2, '0') + ':' + String(rem).padStart(2, '0');
       }
 
+      // The clock stores when it was started, and every device works out the time left
+      // itself. So it runs whichever screens are open (before, only a Control/Split view
+      // counted down, and the camera page or a lone Display screen couldn't run it).
+      function clockSeconds() {
+        if (!state.clockRunning || !state.clockStartedAt) return state.secondsRemaining;
+        return Math.max(0, state.secondsRemaining - (Date.now() - state.clockStartedAt) / 1000);
+      }
+      function displaySeconds() { return Math.ceil(clockSeconds() - 0.001); }
+      function setClockRunning(on) {
+        if (on === state.clockRunning) return;
+        if (on) {
+          if (state.secondsRemaining <= 0) return;
+          state.clockStartedAt = Date.now();
+          state.clockRunning = true;
+        } else {
+          state.secondsRemaining = clockSeconds();
+          state.clockRunning = false;
+          state.clockStartedAt = null;
+        }
+      }
+      function stopClockAt(seconds) {
+        state.clockRunning = false;
+        state.clockStartedAt = null;
+        state.secondsRemaining = seconds;
+      }
+      // Before changing the time while it runs, fold the elapsed time in
+      function freezeClock() {
+        if (state.clockRunning && state.clockStartedAt) {
+          state.secondsRemaining = clockSeconds();
+          state.clockStartedAt = Date.now();
+        }
+      }
+
+      let lastShownSecond = null;
       function startClockTicker() {
         clearInterval(clockInterval);
         clockInterval = setInterval(() => {
-          if (!state.clockRunning) return;
-          // Only the active control or split view decrements the clock to avoid double-ticking
-          if (viewMode === 'display') return;
-          if (state.secondsRemaining > 0) {
-            state.secondsRemaining -= 1;
-            if (state.secondsRemaining === 0) {
-              state.clockRunning = false;
-              state.lastEvent = { id: 'siren_' + Date.now(), type: 'siren' };
-              handleEventEffects(state.lastEvent);
-            }
-            saveAndBroadcast();
-            renderClockOnly();
-          }
-        }, 1000);
+          const shown = displaySeconds();
+          if (shown !== lastShownSecond) { lastShownSecond = shown; renderClockOnly(); }
+          if (!state.clockRunning || !state.clockStartedAt || clockSeconds() > 0) return;
+          // Time is up. A device that can change the score ends the period (the same
+          // siren id on every device, so the hooter only sounds once)
+          if (DISPLAY_LOCKED || (peerRole && !canControl())) return;
+          const sirenId = 'siren_' + state.clockStartedAt;
+          stopClockAt(0);
+          state.lastEvent = { id: sirenId, type: 'siren' };
+          saveAndBroadcast();
+          renderClockOnly();
+          handleEventEffects(state.lastEvent);
+        }, 250);
       }
 
       // ==========================================
@@ -1864,7 +1899,9 @@
         return true;
       }
 
-      async function sendReplay(file) {
+      // hold: true = screens keep the clip until the next goal (camera default); false = play now
+      async function sendReplay(file, hold) {
+        if (hold === undefined) hold = CAMERA_MODE;
         if (!file) return;
         if (!peerConnections.some((c) => c && c.open) && !cloudReady) {
           showToast('Connect a scoreboard first (Host Room Code)', 'amber');
@@ -1884,7 +1921,7 @@
         const url = await uploadReplay(file, id);
         if (!replaySending) return;
         if (url) {
-          sendReplayControl({ type: 'REPLAY_URL', id: id, url: url, mime: mime, hold: CAMERA_MODE });
+          sendReplayControl({ type: 'REPLAY_URL', id: id, url: url, mime: mime, hold: hold });
           replaySending = false;
           setReplayStatus('Replay sent ✓');
           showToast('Replay sent to scoreboard', 'emerald');
@@ -1900,7 +1937,7 @@
         }
         const buf = await file.arrayBuffer();
         const n = Math.ceil(buf.byteLength / REPLAY_CHUNK);
-        broadcastToPeers({ type: 'REPLAY_START', id: id, n: n, mime: file.type || 'video/mp4', hold: CAMERA_MODE });
+        broadcastToPeers({ type: 'REPLAY_START', id: id, n: n, mime: file.type || 'video/mp4', hold: hold });
         setReplayStatus('Sending replay… 0%');
         for (let i = 0; i < n; i++) {
           if (!replaySending) return;
@@ -2038,11 +2075,12 @@
         rec.ondataavailable = (e) => { if (e.data && e.data.size) chunks.push(e.data); };
         rec.onstop = () => {
           if (rec._send) {
+            const holdForGoal = rec._send !== 'now';
             const type = (rec.mimeType || liveMime || 'video/mp4').split(';')[0];
             const blob = new Blob(chunks, { type: type });
             const ext = type.indexOf('webm') !== -1 ? 'webm' : 'mp4';
             const file = new File([blob], 'live-replay.' + ext, { type: type });
-            sendReplay(file);
+            sendReplay(file, holdForGoal);
             rememberSentClip(file);
           }
           if (slot.rec === rec) { slot.rec = null; if (liveStream) startLiveSlot(slot); }
@@ -2069,8 +2107,10 @@
         const ready = Math.min(7, Math.floor(Math.max(0, best) / 1000));
         const text = document.getElementById('cam-live-text');
         if (text) text.textContent = ready >= 7 ? 'Filming · last 7 s ready' : 'Filming · ' + ready + ' s ready';
-        const send = document.getElementById('cam-live-send');
-        if (send && !send._cooldown) send.disabled = best < 2000;
+        ['cam-live-send', 'cam-live-now'].forEach((id) => {
+          const b = document.getElementById(id);
+          if (b && !b._cooldown) b.disabled = best < 2000;
+        });
       }
 
       async function startLiveCamera() {
@@ -2126,12 +2166,12 @@
         if (badge) { badge.classList.add('hidden'); badge.classList.remove('flex'); }
         const stop = document.getElementById('cam-live-stop');
         if (stop) stop.classList.add('hidden');
-        const send = document.getElementById('cam-live-send');
-        if (send) send.disabled = true;
+        ['cam-live-send', 'cam-live-now'].forEach((id) => { const b = document.getElementById(id); if (b) b.disabled = true; });
         if (interrupted) showToast('Camera paused. Tap Start Replay Camera to film again.', 'amber');
       }
 
-      function sendLiveReplay() {
+      // playNow: the screens play it at once instead of waiting for the next goal
+      function sendLiveReplay(playNow) {
         if (!liveStream) return;
         // The recorder that has been running longest holds the most footage
         const active = liveSlots.filter((s) => liveAge(s) >= 0).sort((a, b) => a.startedAt - b.startedAt);
@@ -2141,9 +2181,11 @@
           showToast('Not connected to the scoreboard yet', 'amber');
           return;
         }
-        const send = document.getElementById('cam-live-send');
-        if (send) { send.disabled = true; send._cooldown = true; setTimeout(() => { send._cooldown = false; }, 2000); }
-        slot.rec._send = true;
+        ['cam-live-send', 'cam-live-now'].forEach((id) => {
+          const b = document.getElementById(id);
+          if (b) { b.disabled = true; b._cooldown = true; setTimeout(() => { b._cooldown = false; }, 2000); }
+        });
+        slot.rec._send = playNow === true ? 'now' : 'goal';
         try { slot.rec.stop(); } catch (e) {}
         setReplayStatus('Preparing replay…');
       }
@@ -3052,7 +3094,7 @@
       // ==========================================
       function renderClockOnly() {
         renderCameraScore();
-        const formatted = formatTime(state.secondsRemaining);
+        const formatted = formatTime(displaySeconds());
         document.getElementById('disp-clock').textContent = formatted;
         document.getElementById('ctrl-clock-display').textContent = formatted;
         const toggleBtn = document.getElementById('btn-clock-toggle');
@@ -3132,7 +3174,7 @@
         set('cam-home-score', state.homeScore);
         set('cam-away-score', state.awayScore);
         set('cam-quarter', state.quarter);
-        set('cam-clock', formatTime(state.secondsRemaining));
+        set('cam-clock', formatTime(displaySeconds()));
         const clockBtn = document.getElementById('cam-clock-toggle');
         if (clockBtn) {
           clockBtn.textContent = state.clockRunning ? '⏸ Pause Clock' : '▶ Start Clock';
@@ -3436,22 +3478,23 @@
 
         // Clock Controls
         document.getElementById('btn-clock-toggle').addEventListener('click', () => {
-          state.clockRunning = !state.clockRunning;
+          setClockRunning(!state.clockRunning);
           saveAndBroadcast();
           renderClockOnly();
         });
         document.getElementById('btn-clock-reset').addEventListener('click', () => {
-          state.clockRunning = false;
-          state.secondsRemaining = state.quarterDuration;
+          stopClockAt(state.quarterDuration);
           saveAndBroadcast();
           renderClockOnly();
         });
         document.getElementById('btn-clock-plus1m').addEventListener('click', () => {
+          freezeClock();
           state.secondsRemaining += 60;
           saveAndBroadcast();
           renderClockOnly();
         });
         document.getElementById('btn-clock-minus1m').addEventListener('click', () => {
+          freezeClock();
           state.secondsRemaining = Math.max(0, state.secondsRemaining - 60);
           saveAndBroadcast();
           renderClockOnly();
@@ -3587,11 +3630,12 @@
         document.getElementById('cam-home-sc').addEventListener('click', () => triggerShortCorner('home'));
         document.getElementById('cam-away-sc').addEventListener('click', () => triggerShortCorner('away'));
         document.getElementById('cam-clock-toggle').addEventListener('click', () => {
-          state.clockRunning = !state.clockRunning;
+          setClockRunning(!state.clockRunning);
           saveAndBroadcast();
           renderClockOnly();
         });
-        document.getElementById('cam-live-send').addEventListener('click', sendLiveReplay);
+        document.getElementById('cam-live-send').addEventListener('click', () => sendLiveReplay(false));
+        document.getElementById('cam-live-now').addEventListener('click', () => sendLiveReplay(true));
         document.getElementById('cam-live-stop').addEventListener('click', () => stopLiveCamera(false));
         // Phones stop the camera when the page is hidden; offer to start it again
         document.addEventListener('visibilitychange', () => {
@@ -3657,8 +3701,7 @@
           state.homeScore = 0;
           state.awayScore = 0;
           state.quarter = 'Q1';
-          state.clockRunning = false;
-          state.secondsRemaining = state.quarterDuration;
+          stopClockAt(state.quarterDuration);
           state.shortCornerActive = false;
           state.shortCornerTeam = null;
           state.goalOverlay = null;
@@ -3679,7 +3722,7 @@
           else if (e.key === 's' || e.key === 'S') triggerShortCorner('toggle');
           else if (e.code === 'Space') {
             e.preventDefault();
-            state.clockRunning = !state.clockRunning;
+            setClockRunning(!state.clockRunning);
             saveAndBroadcast();
             renderClockOnly();
           }
