@@ -309,8 +309,9 @@
     <div class="text-xs font-extrabold uppercase tracking-[0.25em] text-amber-400">PLHA Replay Camera</div>
     <div id="cam-peer-status" class="rounded-full bg-slate-800 px-3 py-1 text-xs font-bold text-slate-300">Connecting…</div>
     <!-- Live replay camera: films all the time, one tap sends the last few seconds -->
-    <div class="relative w-full max-w-sm overflow-hidden rounded-3xl bg-black ring-1 ring-slate-700" style="aspect-ratio: 16 / 9;">
+    <div id="cam-live-box" class="relative w-full max-w-sm overflow-hidden rounded-3xl bg-black ring-1 ring-slate-700" style="aspect-ratio: 16 / 9; touch-action: none;">
       <video id="cam-live" class="h-full w-full object-cover" autoplay playsinline webkit-playsinline muted></video>
+      <canvas id="cam-live-canvas" class="absolute inset-0 hidden h-full w-full object-cover"></canvas>
       <div id="cam-live-badge" class="absolute left-3 top-3 hidden items-center gap-1.5 rounded-full bg-black/70 px-2.5 py-1 text-xs font-bold text-white">
         <span class="h-2 w-2 animate-pulse rounded-full bg-rose-500"></span><span id="cam-live-text">Filming</span>
       </div>
@@ -319,6 +320,12 @@
         <span class="text-lg font-black uppercase tracking-wide">Start Replay Camera</span>
         <span class="text-xs font-semibold text-slate-300">Films all the time · nothing is sent until you tap</span>
       </button>
+    </div>
+    <div id="cam-zoom" class="hidden w-full max-w-sm items-center gap-2">
+      <button id="cam-zoom-out" type="button" class="h-10 w-10 shrink-0 rounded-full bg-slate-800 text-xl font-black text-white ring-1 ring-slate-600">−</button>
+      <input id="cam-zoom-range" type="range" min="1" max="4" step="0.1" value="1" class="h-2 flex-1 cursor-pointer accent-rose-500" />
+      <button id="cam-zoom-in" type="button" class="h-10 w-10 shrink-0 rounded-full bg-slate-800 text-xl font-black text-white ring-1 ring-slate-600">+</button>
+      <button id="cam-zoom-label" type="button" title="Back to 1×" class="w-14 shrink-0 rounded-lg bg-slate-900 py-1.5 text-sm font-black text-white ring-1 ring-slate-700">1.0×</button>
     </div>
     <button id="cam-live-send" type="button" disabled class="flex w-full max-w-sm flex-col items-center gap-1 rounded-3xl bg-rose-600 py-8 text-white shadow-2xl shadow-rose-900/50 active:scale-[0.98] disabled:opacity-40">
       <span class="text-2xl font-black uppercase tracking-wide">⚽ Send Goal Replay</span>
@@ -2001,6 +2008,100 @@
       const LIVE_SOLO_MAX_MS = 20000; // if the phone can only run one recorder
       const LIVE_BITRATE = 2000000;
       let liveStream = null;
+      // Zoom: the phone's own camera zoom when the browser offers it ('hw'); otherwise
+      // the picture is cropped on a canvas and the canvas is what gets recorded ('digital').
+      let liveRecordStream = null;
+      let liveZoom = 1;
+      let liveZoomMode = null;
+      let liveZoomRange = { min: 1, max: 4 };
+      let liveDrawing = false;
+
+      function liveZoomLimits() { return liveZoomRange; }
+      function setLiveZoom(z) {
+        if (!liveStream || !liveZoomMode) return;
+        const lim = liveZoomLimits();
+        liveZoom = Math.round(Math.max(lim.min, Math.min(lim.max, z)) * 10) / 10;
+        if (liveZoomMode === 'hw') {
+          const track = liveStream.getVideoTracks()[0];
+          if (track) track.applyConstraints({ advanced: [{ zoom: liveZoom }] }).catch(() => {});
+        }
+        const range = document.getElementById('cam-zoom-range');
+        if (range && Number(range.value) !== liveZoom) range.value = String(liveZoom);
+        const label = document.getElementById('cam-zoom-label');
+        if (label) label.textContent = liveZoom.toFixed(1) + '×';
+      }
+
+      function drawLiveFrame() {
+        if (!liveDrawing) return;
+        const v = document.getElementById('cam-live');
+        const c = document.getElementById('cam-live-canvas');
+        const vw = v.videoWidth, vh = v.videoHeight;
+        if (vw && vh) {
+          // Crop the centre of the picture (same shape as the recording), smaller as you zoom
+          const ca = c.width / c.height;
+          let sw = vw, sh = vw / ca;
+          if (sh > vh) { sh = vh; sw = vh * ca; }
+          sw /= liveZoom; sh /= liveZoom;
+          c.getContext('2d').drawImage(v, (vw - sw) / 2, (vh - sh) / 2, sw, sh, 0, 0, c.width, c.height);
+        }
+        if (v.requestVideoFrameCallback) v.requestVideoFrameCallback(drawLiveFrame);
+        else requestAnimationFrame(drawLiveFrame);
+      }
+
+      // Called once the camera is running: pick the zoom method and show the zoom bar
+      async function setupLiveZoom() {
+        liveZoom = 1;
+        liveZoomMode = null;
+        liveRecordStream = null;
+        const track = liveStream.getVideoTracks()[0];
+        let caps = null;
+        try { caps = track && track.getCapabilities ? track.getCapabilities() : null; } catch (e) {}
+        if (caps && caps.zoom && caps.zoom.max > caps.zoom.min) {
+          liveZoomMode = 'hw';
+          liveZoomRange = { min: Math.max(1, caps.zoom.min), max: Math.min(5, caps.zoom.max) };
+        } else {
+          const c = document.getElementById('cam-live-canvas');
+          const v = document.getElementById('cam-live');
+          if (c && c.captureStream) {
+            // wait for the picture size, then match the canvas to it (long side at most 1280)
+            for (let i = 0; i < 40 && !v.videoWidth; i++) await new Promise((r) => setTimeout(r, 50));
+            const vw = v.videoWidth || 1280, vh = v.videoHeight || 720;
+            const k = Math.min(1, 1280 / Math.max(vw, vh));
+            c.width = Math.round(vw * k / 2) * 2;
+            c.height = Math.round(vh * k / 2) * 2;
+            liveDrawing = true;
+            drawLiveFrame();
+            try { liveRecordStream = c.captureStream(30); } catch (e) { liveRecordStream = null; }
+            if (liveRecordStream) {
+              liveZoomMode = 'digital';
+              liveZoomRange = { min: 1, max: 4 };
+              c.classList.remove('hidden');
+              v.style.opacity = '0'; // keep it playing (the canvas copies it) but show the zoomed canvas
+            } else {
+              liveDrawing = false;
+            }
+          }
+        }
+        const bar = document.getElementById('cam-zoom');
+        const range = document.getElementById('cam-zoom-range');
+        if (range) { range.min = String(liveZoomRange.min); range.max = String(liveZoomRange.max); }
+        if (bar) { bar.classList.toggle('hidden', !liveZoomMode); bar.classList.toggle('flex', Boolean(liveZoomMode)); }
+        setLiveZoom(1);
+      }
+
+      function stopLiveZoom() {
+        liveDrawing = false;
+        if (liveRecordStream) liveRecordStream.getTracks().forEach((t) => { try { t.stop(); } catch (e) {} });
+        liveRecordStream = null;
+        liveZoomMode = null;
+        liveZoom = 1;
+        const c = document.getElementById('cam-live-canvas');
+        if (c) c.classList.add('hidden');
+        const v = document.getElementById('cam-live');
+        if (v) v.style.opacity = '';
+        const bar = document.getElementById('cam-zoom');
+        if (bar) { bar.classList.add('hidden'); bar.classList.remove('flex'); }
+      }
       let liveMime = '';
       let liveSlots = [];
       let liveTicker = null;
@@ -2069,7 +2170,7 @@
         if (!liveStream) return false;
         let rec;
         try {
-          rec = new MediaRecorder(liveStream, liveMime ? { mimeType: liveMime, videoBitsPerSecond: LIVE_BITRATE } : { videoBitsPerSecond: LIVE_BITRATE });
+          rec = new MediaRecorder(liveRecordStream || liveStream, liveMime ? { mimeType: liveMime, videoBitsPerSecond: LIVE_BITRATE } : { videoBitsPerSecond: LIVE_BITRATE });
         } catch (e) { return false; }
         const chunks = [];
         rec.ondataavailable = (e) => { if (e.data && e.data.size) chunks.push(e.data); };
@@ -2134,6 +2235,8 @@
         preview.srcObject = liveStream;
         try { await preview.play(); } catch (e) {}
         liveStream.getVideoTracks().forEach((t) => { t.onended = () => stopLiveCamera(true); });
+        await setupLiveZoom();
+        if (!liveStream) return;
         liveSlots = [{ rec: null, startedAt: 0 }, { rec: null, startedAt: 0 }];
         liveSolo = false;
         if (!startLiveSlot(liveSlots[0])) { stopLiveCamera(); showToast('This phone cannot record video in the app.', 'rose'); return; }
@@ -2155,6 +2258,7 @@
         clearInterval(liveTicker);
         const stream = liveStream;
         liveStream = null;
+        stopLiveZoom();
         liveSlots.forEach((slot) => { const r = slot.rec; slot.rec = null; if (r && r.state !== 'inactive') { try { r.stop(); } catch (e) {} } });
         liveSlots = [];
         if (stream) stream.getTracks().forEach((t) => { try { t.stop(); } catch (e) {} });
@@ -3615,6 +3719,24 @@
         });
         document.getElementById('cam-stop').addEventListener('click', stopReplayEverywhere);
         document.getElementById('cam-live-start').addEventListener('click', startLiveCamera);
+        document.getElementById('cam-zoom-range').addEventListener('input', (e) => setLiveZoom(Number(e.target.value)));
+        document.getElementById('cam-zoom-in').addEventListener('click', () => setLiveZoom(liveZoom + 0.5));
+        document.getElementById('cam-zoom-out').addEventListener('click', () => setLiveZoom(liveZoom - 0.5));
+        document.getElementById('cam-zoom-label').addEventListener('click', () => setLiveZoom(1));
+        (() => {
+          const box = document.getElementById('cam-live-box');
+          let pinch = null;
+          const dist = (t) => Math.hypot(t[0].clientX - t[1].clientX, t[0].clientY - t[1].clientY);
+          box.addEventListener('touchstart', (e) => {
+            if (e.touches.length === 2 && liveZoomMode) pinch = { d: dist(e.touches), z: liveZoom };
+          }, { passive: true });
+          box.addEventListener('touchmove', (e) => {
+            if (!pinch || e.touches.length !== 2) return;
+            e.preventDefault();
+            setLiveZoom(pinch.z * dist(e.touches) / pinch.d);
+          }, { passive: false });
+          box.addEventListener('touchend', (e) => { if (e.touches.length < 2) pinch = null; }, { passive: true });
+        })();
         document.getElementById('cam-home-goal').addEventListener('click', () => triggerGoal('home'));
         document.getElementById('cam-away-goal').addEventListener('click', () => triggerGoal('away'));
         document.getElementById('cam-home-minus').addEventListener('click', () => {
