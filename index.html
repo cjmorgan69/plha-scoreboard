@@ -995,15 +995,49 @@
           shortCornerAudio: 'assets/australia-short-corner.mp3', // plays for Australia's short corners only
           synthPreset: 'australia'
         },
-        brunei: {
-          id: 'brunei',
-          name: 'Brunei',
-          fullName: 'Brunei Darussalam',
-          primary: '#F7E017',
-          accent: '#FFFFFF',
-          logo: 'assets/brunei-logo.png',
-          fallbackLogo: 'assets/brunei-logo.png',
-          synthPreset: 'brunei'
+        kldream: {
+          id: 'kldream',
+          name: 'KL Dream Team',
+          short: 'KLD',
+          fullName: 'KL Dream Team (U18) Development Squad',
+          primary: '#A78BFA', // violet, bright enough to read on the dark scoreboard
+          accent: '#7DD3FC',
+          logo: 'assets/kldream-logo.jpg',
+          fallbackLogo: 'assets/kldream-logo.jpg',
+          synthPreset: 'chime'
+        },
+        exkl: {
+          id: 'exkl',
+          name: 'Ex KL Womens',
+          short: 'EXK',
+          fullName: 'Ex KL Womens Team',
+          primary: '#34D399', // green, bright enough to read on the dark scoreboard
+          accent: '#E9C46A',
+          logo: 'assets/exkl-logo.jpg',
+          fallbackLogo: 'assets/exkl-logo.jpg',
+          synthPreset: 'flinders'
+        },
+        sukma: {
+          id: 'sukma',
+          name: 'SUKMA WP',
+          short: 'SUK',
+          fullName: 'SUKMA Hockey Wilayah Persekutuan',
+          primary: '#60A5FA', // blue, bright enough to read on the dark scoreboard
+          accent: '#FACC15',
+          logo: 'assets/sukma-logo.jpg',
+          fallbackLogo: 'assets/sukma-logo.jpg',
+          synthPreset: 'australia'
+        },
+        klcity: {
+          id: 'klcity',
+          name: 'KL City',
+          short: 'KLC',
+          fullName: 'KL City Hockey Club',
+          primary: '#E0B451', // badge gold (its navy is too dark to read on the scoreboard)
+          accent: '#F5D78E',
+          logo: 'assets/klcity-logo.jpg',
+          fallbackLogo: 'assets/klcity-logo.jpg',
+          synthPreset: 'wanderers'
         }
       };
 
@@ -1124,7 +1158,10 @@
           const raw = localStorage.getItem(STORAGE_KEY);
           if (raw) {
             const parsed = JSON.parse(raw);
-            return Object.assign({}, defaultState, parsed, { goalOverlay: null });
+            const st = Object.assign({}, defaultState, parsed, { goalOverlay: null });
+            if (!DEFAULT_CLUBS[st.homeClub]) st.homeClub = defaultState.homeClub; // e.g. a removed team
+            if (!DEFAULT_CLUBS[st.awayClub]) st.awayClub = defaultState.awayClub;
+            return st;
           }
         } catch (e) {}
         return Object.assign({}, defaultState);
@@ -1475,6 +1512,8 @@
       function playSynthTrack(slotId) {
         const ctx = ensureAudioContext();
         if (!ctx) return;
+        // A club's synthPreset picks which built-in sound it uses
+        if (DEFAULT_CLUBS[slotId] && DEFAULT_CLUBS[slotId].synthPreset) slotId = DEFAULT_CLUBS[slotId].synthPreset;
 
         if (slotId === 'panthers') {
           // Stadium Airhorn + Panthers Brass Riff
@@ -1510,7 +1549,7 @@
           });
           playTone(ctx, 783.99, 0.55, 0.8, 'sawtooth', 0.22);
           playTone(ctx, 587.33, 0.55, 0.8, 'triangle', 0.26);
-        } else if (slotId === 'brunei') {
+        } else if (slotId === 'chime') {
           // Gong Strike + Rising Chime
           playTone(ctx, 130.81, 0, 1.1, 'sine', 0.4);
           playTone(ctx, 196, 0, 0.9, 'triangle', 0.2);
@@ -3413,8 +3452,8 @@
         const home = DEFAULT_CLUBS[state.homeClub] || DEFAULT_CLUBS.panthers;
         const away = DEFAULT_CLUBS[state.awayClub] || DEFAULT_CLUBS.marauders;
         const set = (id, text) => { const el = document.getElementById(id); if (el) el.textContent = text; };
-        set('cam-home-name', home.name.slice(0, 3).toUpperCase());
-        set('cam-away-name', away.name.slice(0, 3).toUpperCase());
+        set('cam-home-name', home.short || home.name.slice(0, 3).toUpperCase());
+        set('cam-away-name', away.short || away.name.slice(0, 3).toUpperCase());
         set('cam-home-btn', home.name);
         set('cam-away-btn', away.name);
         set('cam-home-sc-name', home.name);
