@@ -342,6 +342,7 @@
           <button id="mode-btn-split" type="button" class="rounded-md px-2.5 py-1 text-xs font-semibold transition">Split View</button>
           <button id="mode-btn-control" type="button" class="rounded-md px-2.5 py-1 text-xs font-semibold transition">Control Panel</button>
           <button id="mode-btn-display" type="button" class="rounded-md px-2.5 py-1 text-xs font-semibold transition">Display Screen</button>
+          <button id="mode-btn-camera" type="button" class="rounded-md px-2.5 py-1 text-xs font-semibold transition">📹 Camera</button>
         </div>
 
         <button id="popout-display-btn" type="button" class="inline-flex items-center gap-1.5 rounded-lg bg-amber-500 px-3 py-1.5 text-xs font-bold text-slate-950 shadow-sm transition hover:bg-amber-400">
@@ -355,6 +356,7 @@
   <!-- Main Workspace -->
   <!-- Camera operator page (?view=camera) -->
   <section id="camera-panel" class="hidden min-h-screen flex-col items-center justify-center gap-5 p-6 text-center" style="padding-top: max(env(safe-area-inset-top), 1.5rem);">
+    <button id="cam-back" type="button" class="hidden self-start rounded-lg bg-slate-800 px-3 py-1.5 text-xs font-bold text-white ring-1 ring-slate-700">← Back to controls</button>
     <div id="cam-title" class="text-xs font-extrabold uppercase tracking-[0.25em] text-amber-400">PLHA Replay Camera</div>
     <div id="cam-peer-status" class="rounded-full bg-slate-800 px-3 py-1 text-xs font-bold text-slate-300">Connecting…</div>
     <!-- Live replay camera: films all the time, one tap sends the last few seconds -->
@@ -2372,7 +2374,7 @@
         if (!armedReplays.length) { disarmReplay(); return; }
         const badge = document.getElementById('armed-badge');
         if (!badge) return;
-        const showIt = !CAMERA_MODE && !DISPLAY_LOCKED && viewMode !== 'display';
+        const showIt = !CAMERA_MODE && !DISPLAY_LOCKED && viewMode !== 'display' && viewMode !== 'camera';
         const newest = armedReplays[armedReplays.length - 1];
         const left = Math.ceil((ARMED_REPLAY_MAX_AGE_MS - (Date.now() - newest.at)) / 1000);
         badge.classList.toggle('hidden', !showIt);
@@ -3264,13 +3266,22 @@
 
       function renderViewMode() {
         if (DISPLAY_LOCKED) viewMode = 'display';
-        if (CAMERA_MODE) {
+        // The main device can film too: its Camera view shows the camera page while it keeps hosting
+        if (CAMERA_MODE || viewMode === 'camera') {
+          document.body.classList.remove('display-mode');
+          document.getElementById('cam-back').classList.toggle('hidden', CAMERA_MODE);
           document.getElementById('app-topbar').classList.add('hidden');
           document.getElementById('main-container').classList.add('hidden');
           const cam = document.getElementById('camera-panel');
           cam.classList.remove('hidden');
           cam.classList.add('flex');
           return;
+        }
+        const camPanel = document.getElementById('camera-panel');
+        if (camPanel && !camPanel.classList.contains('hidden')) {
+          stopLiveCamera(false); // leaving the Camera view releases the camera
+          camPanel.classList.add('hidden');
+          camPanel.classList.remove('flex');
         }
         const topbar = document.getElementById('app-topbar');
         const main = document.getElementById('main-container');
@@ -3279,7 +3290,8 @@
         const stage = document.getElementById('scoreboard-stage');
         const exitBtn = document.getElementById('display-exit-btn');
 
-        ['split', 'control', 'display'].forEach((m) => {
+        main.classList.remove('hidden');
+        ['split', 'control', 'display', 'camera'].forEach((m) => {
           const btn = document.getElementById('mode-btn-' + m);
           if (btn) {
             btn.className = viewMode === m
@@ -3316,7 +3328,6 @@
       }
 
       function renderCameraScore() {
-        if (!CAMERA_MODE) return;
         const home = DEFAULT_CLUBS[state.homeClub] || DEFAULT_CLUBS.panthers;
         const away = DEFAULT_CLUBS[state.awayClub] || DEFAULT_CLUBS.marauders;
         const set = (id, text) => { const el = document.getElementById(id); if (el) el.textContent = text; };
@@ -3557,6 +3568,8 @@
         // View Mode Switchers
         document.getElementById('mode-btn-split').addEventListener('click', () => { if (DISPLAY_LOCKED) return; viewMode = 'split'; renderViewMode(); });
         document.getElementById('mode-btn-control').addEventListener('click', () => { if (DISPLAY_LOCKED) return; viewMode = 'control'; renderViewMode(); });
+        document.getElementById('mode-btn-camera').addEventListener('click', () => { if (DISPLAY_LOCKED) return; viewMode = 'camera'; renderViewMode(); window.scrollTo(0, 0); });
+        document.getElementById('cam-back').addEventListener('click', () => { viewMode = 'split'; renderViewMode(); });
         document.getElementById('mode-btn-display').addEventListener('click', () => { if (DISPLAY_LOCKED) return; viewMode = 'display'; renderViewMode(); });
         document.getElementById('display-exit-btn').addEventListener('click', () => { if (DISPLAY_LOCKED) return; viewMode = 'split'; renderViewMode(); });
 
@@ -3760,12 +3773,12 @@
         document.getElementById('btn-control-qr').addEventListener('click', () => setQrModal(true, 'control'));
         document.getElementById('cam-record').addEventListener('change', (e) => {
           const f = e.target.files && e.target.files[0];
-          sendReplay(f);
+          sendReplay(f, true);
           e.target.value = '';
         });
         document.getElementById('cam-pick').addEventListener('change', (e) => {
           const f = e.target.files && e.target.files[0];
-          sendReplay(f);
+          sendReplay(f, true);
           e.target.value = '';
         });
         document.getElementById('cam-stop').addEventListener('click', stopReplayEverywhere);
