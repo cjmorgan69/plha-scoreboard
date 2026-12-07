@@ -2199,6 +2199,8 @@
         if (!file) return;
         if (side === 'home' || side === 'away') triggerGoal(side); // goal shows first, clip queues behind it
         sendReplay(file);
+        // In Split View this device shows the scoreboard too, so play the clip here as well
+        if (!CAMERA_MODE && viewMode === 'split') clipReady(file, false);
       }
 
       // ---------- Live replay camera (camera page) ----------
