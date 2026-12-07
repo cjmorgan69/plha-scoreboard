@@ -3541,7 +3541,7 @@
         state.shortCornerPreset = tuneId; // sent with the corner, so every screen plays this tune
         const withReplay = scReplayOn() && liveStream && (CAMERA_MODE || viewMode === 'camera');
         const pressedAt = Date.now();
-        triggerShortCorner(side, withReplay ? { matchTune: true } : null);
+        triggerShortCorner(side, { matchTune: true }); // the banner ends when the tune ends
         if (withReplay && state.shortCornerActive) sendLiveReplay('corner', pressedAt + SC_REPLAY_DELAY_MS);
         renderTunePickers();
       }
