@@ -283,6 +283,7 @@
       body.cam-live #cam-zoom button { height: 30px; width: 30px; font-size: 16px; }
       body.cam-live #cam-zoom #cam-zoom-label { width: 46px; height: auto; padding: 3px 0; font-size: 12px; }
       /* team columns on the left and right edges */
+      body.cam-live #cam-sc-replay-row { display: none !important; }
       body.cam-live #cam-home-row, body.cam-live #cam-away-row,
       body.cam-live #cam-home-sc, body.cam-live #cam-away-sc { position: fixed; z-index: 20; width: 132px; }
       body.cam-live #cam-home-row, body.cam-live #cam-home-sc { left: max(env(safe-area-inset-left), 10px); }
@@ -468,6 +469,10 @@
         </div>
         <button id="cam-home-sc" type="button" class="rounded-xl border border-amber-500/50 bg-amber-500/10 py-2.5 text-xs font-black uppercase text-amber-300">⚡ Short Corner <span id="cam-home-sc-name">Home</span></button>
         <button id="cam-away-sc" type="button" class="rounded-xl border border-amber-500/50 bg-amber-500/10 py-2.5 text-xs font-black uppercase text-amber-300">⚡ Short Corner <span id="cam-away-sc-name">Away</span></button>
+        <label id="cam-sc-replay-row" class="col-span-2 flex items-center gap-2 rounded-xl bg-slate-950/70 px-3 py-2 text-xs font-bold text-slate-200 ring-1 ring-slate-800">
+          <input id="cam-sc-replay" type="checkbox" class="h-4 w-4 accent-amber-500" />
+          📹 Replay with short corners <span class="font-semibold text-slate-400">(banner 5 s → replay → banner)</span>
+        </label>
         <button id="cam-clock-toggle" type="button" class="col-span-2 rounded-xl bg-emerald-500 py-2.5 text-sm font-black uppercase text-slate-950">▶ Start Clock</button>
       </div>
     </div>
@@ -1063,7 +1068,19 @@
       // Built-in goal songs are separate files so the page opens fast. Fetch them in the
       // background once the page has loaded, so the first goal plays instantly (and still
       // plays if the ground's internet drops later).
+      // Short corner banners can last exactly as long as their tune, so every device (camera
+      // phones too) reads each tune's length; this only fetches the start of each file
+      function learnTuneLengths() {
+        SHORT_CORNER_PRESETS.forEach((p) => {
+          if (!p.src || p.durationMs) return;
+          const a = new Audio();
+          a.preload = 'metadata';
+          a.onloadedmetadata = () => { if (isFinite(a.duration) && a.duration > 0) p.durationMs = a.duration * 1000; };
+          a.src = p.src;
+        });
+      }
       function preloadBuiltInAudio() {
+        learnTuneLengths();
         if (CAMERA_MODE) return; // camera phones only film
         [...Object.values(DEFAULT_CLUBS), ...SHORT_CORNER_PRESETS].forEach((club) => {
           ['defaultAudio', 'src'].forEach((key) => {
@@ -1071,7 +1088,16 @@
             if (!src || src.indexOf('blob:') === 0) return;
             fetch(src)
               .then((r) => (r.ok ? r.blob() : null))
-              .then((blob) => { if (blob && blob.size) club[key] = URL.createObjectURL(blob); })
+              .then((blob) => {
+                if (!blob || !blob.size) return;
+                club[key] = URL.createObjectURL(blob);
+                if (key === 'src') { // short corner tune: note how long it is
+                  const a = new Audio();
+                  a.preload = 'metadata';
+                  a.onloadedmetadata = () => { if (isFinite(a.duration) && a.duration > 0) club.durationMs = a.duration * 1000; };
+                  a.src = club[key];
+                }
+              })
               .catch(() => {});
           });
         });
@@ -1639,7 +1665,8 @@
         renderAll();
       }
 
-      function triggerShortCorner(sideOrToggle) {
+      // opts.matchTune: the banner lasts exactly as long as the corner's tune
+      function triggerShortCorner(sideOrToggle, opts) {
         clearTimeout(shortCornerTimer);
         if (sideOrToggle === 'toggle') {
           state.shortCornerActive = !state.shortCornerActive;
@@ -1655,9 +1682,15 @@
         }
 
         if (state.shortCornerActive) {
-          state.shortCornerEndsAt = Date.now() + SHORT_CORNER_SECONDS * 1000;
-          shortCornerTimer = setTimeout(clearShortCorner, SHORT_CORNER_SECONDS * 1000);
           const eventId = 'sc_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6);
+          let secs = SHORT_CORNER_SECONDS;
+          if (opts && opts.matchTune) {
+            const tune = pickShortCornerTune(eventId);
+            if (tune && tune.durationMs) secs = tune.durationMs / 1000 + 0.3;
+          }
+          state.shortCornerSecs = secs;
+          state.shortCornerEndsAt = Date.now() + secs * 1000;
+          shortCornerTimer = setTimeout(clearShortCorner, secs * 1000);
           state.lastEvent = { id: eventId, type: 'short_corner', side: state.shortCornerTeam };
           saveAndBroadcast();
           renderAll();
@@ -1993,8 +2026,16 @@
       }
 
       const seenClipIds = new Set();
-      function clipReady(blob, hold) {
+      function clipReady(blob, hold, showAt) {
         setReplayStatus('');
+        if (showAt) {
+          // Short corner replay: banner first, the clip at showAt, then the banner again.
+          // Skipped if the corner has already finished by then.
+          const go = () => { if (state.shortCornerActive) presentReplay(blob); };
+          const wait = Number(showAt) - Date.now();
+          if (wait > 0 && wait < 60000) setTimeout(go, wait); else go();
+          return;
+        }
         if (hold && !(goalAnthemActive && goalIsShowing())) armReplay(blob);
         else presentReplay(blob);
       }
@@ -2004,7 +2045,7 @@
         // Camera phones never show replays: don't download clips (their own included) over mobile data
         if (CAMERA_MODE) return true;
         if (data.type === 'REPLAY_START') {
-          incomingReplays.set(data.id, { id: data.id, n: data.n, mime: data.mime || 'video/mp4', parts: new Array(data.n), got: 0, hold: Boolean(data.hold) });
+          incomingReplays.set(data.id, { id: data.id, n: data.n, mime: data.mime || 'video/mp4', parts: new Array(data.n), got: 0, hold: Boolean(data.hold), showAt: data.showAt });
           setReplayStatus('Receiving replay… 0%');
         } else if (data.type === 'REPLAY_CHUNK') {
           const r = incomingReplays.get(data.id);
@@ -2014,7 +2055,7 @@
           if (r.got === r.n) {
             const blob = new Blob(r.parts, { type: r.mime });
             incomingReplays.delete(r.id);
-            clipReady(blob, r.hold);
+            clipReady(blob, r.hold, r.showAt);
           }
         } else if (data.type === 'REPLAY_PENDING') {
           if (!data.id || seenClipIds.has(data.id) || incomingReplays.has(data.id)) return true;
@@ -2043,7 +2084,7 @@
               if (!incomingReplays.has(id)) return; // stopped meanwhile
               incomingReplays.delete(id);
               const blob = b.type ? b : new Blob([b], { type: data.mime || 'video/mp4' });
-              clipReady(blob, Boolean(data.hold));
+              clipReady(blob, Boolean(data.hold), data.showAt);
             })
             .catch(() => {
               incomingReplays.delete(id);
@@ -2068,8 +2109,9 @@
       }
 
       // hold: true = screens keep the clip until the next goal (camera default); false = play now
-      async function sendReplay(file, hold) {
+      async function sendReplay(file, hold, showAt) {
         if (hold === undefined) hold = CAMERA_MODE;
+        const when = showAt ? { showAt: showAt } : {};
         if (!file) return;
         if (!peerConnections.some((c) => c && c.open) && !cloudReady) {
           showToast('Connect a scoreboard first (Host Room Code)', 'amber');
@@ -2089,7 +2131,7 @@
         const url = await uploadReplay(file, id);
         if (!replaySending) return;
         if (url) {
-          sendReplayControl({ type: 'REPLAY_URL', id: id, url: url, mime: mime, hold: hold });
+          sendReplayControl(Object.assign({ type: 'REPLAY_URL', id: id, url: url, mime: mime, hold: hold }, when));
           replaySending = false;
           setReplayStatus('Replay sent ✓');
           showToast('Replay sent to scoreboard', 'emerald');
@@ -2105,7 +2147,7 @@
         }
         const buf = await file.arrayBuffer();
         const n = Math.ceil(buf.byteLength / REPLAY_CHUNK);
-        broadcastToPeers({ type: 'REPLAY_START', id: id, n: n, mime: file.type || 'video/mp4', hold: hold });
+        broadcastToPeers(Object.assign({ type: 'REPLAY_START', id: id, n: n, mime: file.type || 'video/mp4', hold: hold }, when));
         setReplayStatus('Sending replay… 0%');
         for (let i = 0; i < n; i++) {
           if (!replaySending) return;
@@ -2337,14 +2379,14 @@
         rec.ondataavailable = (e) => { if (e.data && e.data.size) chunks.push(e.data); };
         rec.onstop = () => {
           if (rec._send) {
-            const holdForGoal = rec._send !== 'now';
+            const holdForGoal = rec._send === 'goal';
             const type = (rec.mimeType || liveMime || 'video/mp4').split(';')[0];
             const blob = new Blob(chunks, { type: type });
             const ext = type.indexOf('webm') !== -1 ? 'webm' : 'mp4';
             const file = new File([blob], 'live-replay.' + ext, { type: type });
-            sendReplay(file, holdForGoal);
+            sendReplay(file, holdForGoal, rec._showAt);
             rememberSentClip(file);
-            if (cameraPreviewOn) clipReady(blob, holdForGoal); // show it in the preview too
+            if (cameraPreviewOn) clipReady(blob, holdForGoal, rec._showAt); // show it in the preview too
           }
           if (slot.rec === rec) { slot.rec = null; if (liveStream) startLiveSlot(slot); }
         };
@@ -2439,7 +2481,8 @@
       }
 
       // playNow: the screens play it at once instead of waiting for the next goal
-      function sendLiveReplay(playNow) {
+      // kind: 'goal' (waits for the goal), 'now' (plays at once) or 'corner' (plays at showAt)
+      function sendLiveReplay(kind, showAt) {
         if (!liveStream) return;
         // The recorder that has been running longest holds the most footage
         const active = liveSlots.filter((s) => liveAge(s) >= 0).sort((a, b) => a.startedAt - b.startedAt);
@@ -2453,7 +2496,8 @@
           const b = document.getElementById(id);
           if (b) { b.disabled = true; b._cooldown = true; setTimeout(() => { b._cooldown = false; }, 2000); }
         });
-        slot.rec._send = playNow === true ? 'now' : 'goal';
+        slot.rec._send = kind === 'now' || kind === 'corner' ? kind : 'goal';
+        slot.rec._showAt = kind === 'corner' ? showAt : null;
         try { slot.rec.stop(); } catch (e) {}
         setReplayStatus('Preparing replay…');
       }
@@ -3483,12 +3527,20 @@
         m.classList.add('hidden');
         m.classList.remove('flex');
       }
+      // "Replay with short corners" (camera page, while filming): the corner grabs a clip;
+      // screens show the banner for 5 s, then the 7 s replay, then the banner until the tune ends
+      const SC_REPLAY_KEY = 'plha_sc_replay';
+      const SC_REPLAY_DELAY_MS = 5000;
+      function scReplayOn() { return recall(SC_REPLAY_KEY) === '1'; }
       function chooseScTune(tuneId) {
         const side = scPickerSide;
         closeScPicker();
         if (!side) return;
         state.shortCornerPreset = tuneId; // sent with the corner, so every screen plays this tune
-        triggerShortCorner(side);
+        const withReplay = scReplayOn() && liveStream && (CAMERA_MODE || viewMode === 'camera');
+        const pressedAt = Date.now();
+        triggerShortCorner(side, withReplay ? { matchTune: true } : null);
+        if (withReplay && state.shortCornerActive) sendLiveReplay('corner', pressedAt + SC_REPLAY_DELAY_MS);
         renderTunePickers();
       }
 
@@ -3558,12 +3610,12 @@
           scSeenEndsAt = state.shortCornerEndsAt;
           scSeenAt = Date.now();
           clearTimeout(scLocalTimer);
-          scLocalTimer = setTimeout(renderAll, SHORT_CORNER_SECONDS * 1000 + 300);
+          scLocalTimer = setTimeout(renderAll, (state.shortCornerSecs || SHORT_CORNER_SECONDS) * 1000 + 300);
         }
         const scShow = state.shortCornerActive &&
           Boolean(state.shortCornerEndsAt) &&
           Date.now() < state.shortCornerEndsAt + 60000 &&
-          Date.now() < scSeenAt + SHORT_CORNER_SECONDS * 1000;
+          Date.now() < scSeenAt + (state.shortCornerSecs || SHORT_CORNER_SECONDS) * 1000;
         if (scShow) {
           scOverlay.classList.remove('hidden');
           scOverlay.classList.add('flex');
@@ -3962,6 +4014,12 @@
         });
         document.getElementById('cam-stop').addEventListener('click', stopReplayEverywhere);
         document.getElementById('cam-live-start').addEventListener('click', startLiveCamera);
+        const scReplayBox = document.getElementById('cam-sc-replay');
+        scReplayBox.checked = scReplayOn();
+        scReplayBox.addEventListener('change', () => {
+          remember(SC_REPLAY_KEY, scReplayBox.checked ? '1' : '0');
+          showToast(scReplayBox.checked ? 'Short corners will include a replay while filming' : 'Short corners: no replay', 'cyan');
+        });
         document.getElementById('cam-zoom-range').addEventListener('input', (e) => setLiveZoom(Number(e.target.value)));
         document.getElementById('cam-zoom-in').addEventListener('click', () => setLiveZoom(liveZoom + 0.5));
         document.getElementById('cam-zoom-out').addEventListener('click', () => setLiveZoom(liveZoom - 0.5));
@@ -4005,8 +4063,8 @@
           saveAndBroadcast();
           renderClockOnly();
         });
-        document.getElementById('cam-live-send').addEventListener('click', () => sendLiveReplay(false));
-        document.getElementById('cam-live-now').addEventListener('click', () => sendLiveReplay(true));
+        document.getElementById('cam-live-send').addEventListener('click', () => sendLiveReplay('goal'));
+        document.getElementById('cam-live-now').addEventListener('click', () => sendLiveReplay('now'));
         document.getElementById('cam-live-stop').addEventListener('click', () => stopLiveCamera(false));
         // Phones stop the camera when the page is hidden; offer to start it again
         document.addEventListener('visibilitychange', () => {
