@@ -1112,7 +1112,6 @@
         for (let i = 0; i < key.length; i++) h = (h * 31 + key.charCodeAt(i)) >>> 0;
         return tunes[h % tunes.length];
       }
-      let scSynthPreset = null; // the synth tune chosen for the corner being played
 
       // ==========================================
       // 2. STATE MANAGEMENT & PERSISTENCE
@@ -1529,7 +1528,7 @@
           }
         }
 
-        playSynthTrack(slotId);
+        if (slotId !== 'short_corner') playSynthTrack(slotId); // short corners have no backup sound
         return false;
       }
 
@@ -1595,27 +1594,6 @@
           [523.25, 587.33, 659.25, 783.99, 1046.5].forEach((f, i) => {
             playTone(ctx, f, 0.45 + i * 0.12, 0.25, 'triangle', 0.28);
           });
-        } else if (slotId === 'short_corner') {
-          const preset = scSynthPreset || (state.shortCornerPreset !== 'sc_shuffle' && state.shortCornerPreset) || 'sc_tension';
-          scSynthPreset = null;
-          if (preset === 'sc_organ') {
-            // Classic Stadium Charge
-            [293.66, 369.99, 440, 587.33, 440, 587.33].forEach((f, i) => {
-              playTone(ctx, f, i * 0.14, 0.2, 'sawtooth', 0.24);
-            });
-          } else if (preset === 'sc_siren') {
-            // Drag-Flick Alert Siren
-            for (let i = 0; i < 4; i++) {
-              playTone(ctx, 660, i * 0.32, 0.15, 'square', 0.18);
-              playTone(ctx, 880, i * 0.32 + 0.16, 0.15, 'square', 0.18);
-            }
-          } else {
-            // Stadium Tension Pulse
-            for (let i = 0; i < 6; i++) {
-              playTone(ctx, 98, i * 0.28, 0.2, 'sawtooth', 0.3);
-              playTone(ctx, 196, i * 0.28 + 0.14, 0.12, 'triangle', 0.2);
-            }
-          }
         } else if (slotId === 'siren') {
           // Full-time / Quarter-end hooter
           playTone(ctx, 240, 0, 1.3, 'sawtooth', 0.35);
@@ -1738,12 +1716,7 @@
         } else if (ev.type === 'short_corner') {
           // The tune picked from the library plays for every team
           const tune = pickShortCornerTune(ev.id);
-          if (tune.src) {
-            playSoundtrack('short_corner', 'Short Corner · ' + tune.label, false, null, tune.src);
-          } else {
-            scSynthPreset = tune.id;
-            playSoundtrack('short_corner', 'Short Corner · ' + tune.label, false);
-          }
+          if (tune && tune.src) playSoundtrack('short_corner', 'Short Corner · ' + tune.label, false, null, tune.src);
         } else if (ev.type === 'siren') {
           playSoundtrack('siren', 'End of Period Hooter', false);
         }
@@ -3907,7 +3880,7 @@
             const slotId = testBtn.getAttribute('data-test-audio');
             const tune = slotId === 'short_corner' ? pickShortCornerTune('preview' + Date.now()) : null;
             if (tune && tune.src) playSoundtrack(slotId, 'Preview: ' + tune.label, true, null, tune.src);
-            else { if (tune) scSynthPreset = tune.id; playSoundtrack(slotId, 'Preview: ' + (tune ? tune.label : slotId.toUpperCase()), true); }
+            else if (!tune) playSoundtrack(slotId, 'Preview: ' + slotId.toUpperCase(), true);
             return;
           }
           const clearBtn = e.target.closest('[data-clear-audio]');
