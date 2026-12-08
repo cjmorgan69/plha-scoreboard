@@ -1775,9 +1775,10 @@
         goalShownAt = Date.now();
         goalEndsAt = goalShownAt + (durationMs || 4500);
         goalAnthemActive = true;
+        goalHadReplay = false;
         setTimeout(() => {
           const armed = takeArmedReplays();
-          if (armed.length) { setReplayStatus(''); armed.forEach(presentReplay); }
+          if (armed.length) { goalHadReplay = true; setReplayStatus(''); armed.forEach(presentReplay); }
         }, 0);
         const overlay = document.getElementById('goal-overlay');
         const logo = document.getElementById('goal-team-logo');
@@ -2049,9 +2050,17 @@
           if (wait > 0 && wait < 60000) setTimeout(go, wait); else go();
           return;
         }
-        if (hold && !(goalAnthemActive && goalIsShowing())) armReplay(blob);
-        else presentReplay(blob);
+        // A goal replay belongs to the latest goal if that goal was in the last 45 s, even if
+        // its anthem is over (slow uploads on mobile data); otherwise it waits for the next goal
+        // (a second camera angle is fine while the GOAL screen is still up)
+        const recentGoal = goalShownAt && Date.now() - goalShownAt < GOAL_REPLAY_WINDOW_MS &&
+          (!goalHadReplay || goalIsShowing());
+        if (hold && !recentGoal) { armReplay(blob); return; }
+        if (hold) goalHadReplay = true;
+        presentReplay(blob);
       }
+      const GOAL_REPLAY_WINDOW_MS = 45000;
+      let goalHadReplay = false; // the latest goal already has its replay
 
       function handleReplayMessage(data) {
         if (!data || typeof data.type !== 'string' || data.type.indexOf('REPLAY_') !== 0) return false;
