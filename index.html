@@ -387,7 +387,7 @@
 
   <!-- Top Navigation Bar (Hidden in pure Display Mode) -->
   <header id="app-topbar" class="sticky top-0 z-40 border-b border-slate-800/80 bg-slate-950/90 backdrop-blur-md">
-    <div class="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-3 px-4 py-2.5">
+    <div class="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-2 px-3 py-2 sm:gap-3 sm:px-4 sm:py-2.5">
       <div class="flex items-center gap-3">
         <img id="topbar-plha-logo" src="assets/plha-crest.jpg" alt="PLHA Crest" class="h-9 w-9 rounded-lg bg-white p-0.5 object-contain ring-1 ring-amber-400/40" />
         <div>
@@ -398,19 +398,19 @@
               <span id="sync-status-text">Local Sync Ready</span>
             </span>
           </div>
-          <p class="text-[11px] text-slate-400">Ravendale Sporting Complex · Port Lincoln, SA</p>
+          <p class="hidden text-[11px] text-slate-400 sm:block">Ravendale Sporting Complex · Port Lincoln, SA</p>
         </div>
       </div>
 
       <div class="flex flex-wrap items-center gap-2">
         <div class="inline-flex rounded-lg bg-slate-900 p-1 ring-1 ring-slate-800">
-          <button id="mode-btn-split" type="button" class="rounded-md px-2.5 py-1 text-xs font-semibold transition">Split View</button>
-          <button id="mode-btn-control" type="button" class="rounded-md px-2.5 py-1 text-xs font-semibold transition">Control Panel</button>
-          <button id="mode-btn-display" type="button" class="rounded-md px-2.5 py-1 text-xs font-semibold transition">Display Screen</button>
+          <button id="mode-btn-split" type="button" class="rounded-md px-2.5 py-1 text-xs font-semibold transition">Split<span class="hidden sm:inline"> View</span></button>
+          <button id="mode-btn-control" type="button" class="rounded-md px-2.5 py-1 text-xs font-semibold transition">Control<span class="hidden sm:inline"> Panel</span></button>
+          <button id="mode-btn-display" type="button" class="rounded-md px-2.5 py-1 text-xs font-semibold transition">Display<span class="hidden sm:inline"> Screen</span></button>
           <button id="mode-btn-camera" type="button" class="rounded-md px-2.5 py-1 text-xs font-semibold transition">📹 Camera</button>
         </div>
 
-        <button id="popout-display-btn" type="button" class="inline-flex items-center gap-1.5 rounded-lg bg-amber-500 px-3 py-1.5 text-xs font-bold text-slate-950 shadow-sm transition hover:bg-amber-400">
+        <button id="popout-display-btn" type="button" class="hidden sm:inline-flex items-center gap-1.5 rounded-lg bg-amber-500 px-3 py-1.5 text-xs font-bold text-slate-950 shadow-sm transition hover:bg-amber-400">
           <svg class="h-3.5 w-3.5" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="20" height="14" x="2" y="3" rx="2"/><line x1="8" x2="16" y1="21" y2="21"/><line x1="12" x2="12" y1="17" y2="21"/></svg>
           <span>Open 2nd Display</span>
         </button>
@@ -682,141 +682,109 @@
     </section>
 
     <!-- OPERATOR CONTROL PANEL SECTION -->
-    <section id="control-wrapper" class="space-y-5">
+    <section id="control-wrapper" class="space-y-2.5 sm:space-y-4">
 
-      <!-- Row 1: Primary Match Controls (Home Score, Clock/Short Corner, Away Score) -->
-      <div class="grid grid-cols-1 gap-4 lg:grid-cols-12">
+      <!-- MATCH PAD: built for one thumb on a phone. Both teams side by side (score next to
+           each team), then the clock, then replays. On a computer: Home | Clock | Away. -->
+      <div class="grid grid-cols-2 gap-2.5 sm:gap-4 lg:grid-cols-3">
 
-        <!-- HOME TEAM CONTROLS -->
-        <div class="lg:col-span-4 rounded-2xl border border-slate-800 bg-slate-900/80 p-4 sm:p-5 shadow-xl">
-          <div class="mb-3 flex items-center justify-between">
-            <span class="text-xs font-extrabold uppercase tracking-widest text-slate-400">Home Team</span>
-            <select id="ctrl-home-select" class="rounded-lg border border-slate-700 bg-slate-950 px-3 py-1.5 text-sm font-bold text-white focus:border-amber-400 focus:outline-none"></select>
+        <!-- HOME -->
+        <div class="flex flex-col gap-2 rounded-2xl border border-slate-800 bg-slate-900/80 p-2.5 shadow-xl sm:p-4 lg:order-1">
+          <div class="flex min-w-0 items-center gap-2">
+            <img id="ctrl-home-logo" src="" alt="Home" class="h-9 w-9 shrink-0 rounded-lg bg-white p-0.5 object-contain ring-1 ring-white/15 sm:h-12 sm:w-12" />
+            <div class="min-w-0 flex-1 text-[10px] font-extrabold uppercase tracking-widest text-slate-500">Home</div>
+            <div id="ctrl-home-score" class="font-scoreboard text-4xl font-bold leading-none text-amber-400 sm:text-5xl">0</div>
           </div>
-          <div class="mb-4 flex items-center justify-between rounded-xl bg-slate-950/80 p-3 ring-1 ring-slate-800">
-            <div class="flex items-center gap-3">
-              <img id="ctrl-home-logo" src="" alt="Home" class="h-12 w-12 rounded-xl bg-white p-0.5 object-contain ring-1 ring-white/15" />
-              <div>
-                <div id="ctrl-home-name" class="text-base font-black uppercase text-white">Panthers</div>
-                <div class="text-xs text-slate-400">Shortcut: <kbd class="rounded bg-slate-800 px-1.5 py-0.5 text-[10px] font-bold text-slate-200">H</kbd></div>
-              </div>
-            </div>
-            <div id="ctrl-home-score" class="font-scoreboard text-4xl font-bold text-amber-400">0</div>
-          </div>
-          <div class="grid grid-cols-4 gap-2">
-            <button id="btn-home-goal" type="button" class="col-span-3 flex items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-amber-500 to-orange-500 py-3.5 text-base font-black uppercase tracking-wider text-slate-950 shadow-lg transition hover:brightness-110 active:scale-95">
-              <span>+1 GOAL</span>
-            </button>
-            <button id="btn-home-minus" type="button" class="col-span-1 rounded-xl border border-slate-700 bg-slate-800 py-3.5 text-base font-bold text-slate-200 transition hover:bg-slate-700 active:scale-95">
-              -1
-            </button>
-          </div>
-          <button id="btn-sc-home" type="button" class="mt-2.5 w-full rounded-xl border border-amber-500/40 bg-amber-500/10 py-2 text-xs font-bold uppercase tracking-wider text-amber-300 transition hover:bg-amber-500/20">
-            ⚡ Short Corner (Home)
-          </button>
-        </div>
-
-        <!-- CENTER CLOCK, QUARTER & SHORT CORNER -->
-        <div class="lg:col-span-4 rounded-2xl border border-slate-800 bg-slate-900/80 p-4 sm:p-5 shadow-xl flex flex-col justify-between">
-          <div>
-            <div class="mb-3 flex items-center justify-between gap-2">
-              <span class="text-xs font-extrabold uppercase tracking-widest text-slate-400">Match Clock & Grade</span>
-              <select id="ctrl-grade-select" class="rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1 text-xs font-bold text-white focus:border-amber-400 focus:outline-none"></select>
-            </div>
-
-            <div class="mb-3 flex items-center justify-between rounded-xl bg-slate-950/90 px-4 py-3 ring-1 ring-slate-800">
-              <div id="ctrl-clock-display" class="font-scoreboard text-4xl font-bold tracking-wider text-white">15:00</div>
-              <div class="flex items-center gap-1.5">
-                <button id="btn-clock-minus1m" type="button" class="rounded-lg bg-slate-800 px-2 py-1 text-xs font-bold text-slate-300 hover:bg-slate-700">-1m</button>
-                <button id="btn-clock-plus1m" type="button" class="rounded-lg bg-slate-800 px-2 py-1 text-xs font-bold text-slate-300 hover:bg-slate-700">+1m</button>
-              </div>
-            </div>
-
-            <div class="grid grid-cols-3 gap-2 mb-3">
-              <button id="btn-clock-toggle" type="button" class="col-span-2 rounded-xl bg-emerald-500 py-2.5 text-sm font-black uppercase tracking-wider text-slate-950 transition hover:bg-emerald-400">
-                Start Clock
-              </button>
-              <button id="btn-clock-reset" type="button" class="rounded-xl border border-slate-700 bg-slate-800 py-2.5 text-xs font-bold uppercase text-slate-200 hover:bg-slate-700">
-                Reset Qtr
-              </button>
-            </div>
-
-            <!-- Quarter Selector -->
-            <div class="mb-3 grid grid-cols-6 gap-1.5" id="quarter-btn-group">
-              <button type="button" data-quarter="Q1" class="qtr-btn rounded-lg py-1.5 text-xs font-bold">Q1</button>
-              <button type="button" data-quarter="Q2" class="qtr-btn rounded-lg py-1.5 text-xs font-bold">Q2</button>
-              <button type="button" data-quarter="HT" class="qtr-btn rounded-lg py-1.5 text-xs font-bold">HT</button>
-              <button type="button" data-quarter="Q3" class="qtr-btn rounded-lg py-1.5 text-xs font-bold">Q3</button>
-              <button type="button" data-quarter="Q4" class="qtr-btn rounded-lg py-1.5 text-xs font-bold">Q4</button>
-              <button type="button" data-quarter="FT" class="qtr-btn rounded-lg py-1.5 text-xs font-bold">FT</button>
-            </div>
-          </div>
-
-          <div class="grid grid-cols-2 gap-2 border-t border-slate-800 pt-3">
-            <button id="btn-sc-toggle" type="button" class="rounded-xl bg-orange-500/20 border border-orange-500/50 py-2 text-xs font-extrabold uppercase tracking-wider text-orange-300 hover:bg-orange-500/30">
-              ⚡ Short Corner
-            </button>
-            <button id="btn-clear-overlays" type="button" class="rounded-xl border border-slate-700 bg-slate-800 py-2 text-xs font-bold uppercase text-slate-300 hover:bg-slate-700">
-              Clear Alerts
-            </button>
+          <div id="ctrl-home-name" class="-mt-1 truncate text-sm font-black uppercase leading-tight text-white sm:text-base">Panthers</div>
+          <button id="btn-home-goal" type="button" class="w-full rounded-xl bg-gradient-to-r from-amber-500 to-orange-500 py-4 text-lg font-black uppercase tracking-wider text-slate-950 shadow-lg transition active:scale-95">+1 Goal</button>
+          <div class="grid grid-cols-3 gap-1.5">
+            <button id="btn-home-minus" type="button" class="rounded-xl border border-slate-700 bg-slate-800 py-2.5 text-sm font-bold text-slate-200 transition active:scale-95">−1</button>
+            <button id="btn-sc-home" type="button" class="col-span-2 rounded-xl border border-amber-500/40 bg-amber-500/10 py-2.5 text-xs font-black uppercase tracking-wider text-amber-300 transition active:scale-95">⚡ Corner</button>
           </div>
         </div>
 
-        <!-- AWAY TEAM CONTROLS -->
-        <div class="lg:col-span-4 rounded-2xl border border-slate-800 bg-slate-900/80 p-4 sm:p-5 shadow-xl">
-          <div class="mb-3 flex items-center justify-between">
-            <span class="text-xs font-extrabold uppercase tracking-widest text-slate-400">Away Team</span>
-            <select id="ctrl-away-select" class="rounded-lg border border-slate-700 bg-slate-950 px-3 py-1.5 text-sm font-bold text-white focus:border-amber-400 focus:outline-none"></select>
+        <!-- AWAY -->
+        <div class="flex flex-col gap-2 rounded-2xl border border-slate-800 bg-slate-900/80 p-2.5 shadow-xl sm:p-4 lg:order-3">
+          <div class="flex min-w-0 items-center gap-2">
+            <img id="ctrl-away-logo" src="" alt="Away" class="h-9 w-9 shrink-0 rounded-lg bg-white p-0.5 object-contain ring-1 ring-white/15 sm:h-12 sm:w-12" />
+            <div class="min-w-0 flex-1 text-[10px] font-extrabold uppercase tracking-widest text-slate-500">Away</div>
+            <div id="ctrl-away-score" class="font-scoreboard text-4xl font-bold leading-none text-red-400 sm:text-5xl">0</div>
           </div>
-          <div class="mb-4 flex items-center justify-between rounded-xl bg-slate-950/80 p-3 ring-1 ring-slate-800">
-            <div class="flex items-center gap-3">
-              <img id="ctrl-away-logo" src="" alt="Away" class="h-12 w-12 rounded-xl bg-white p-0.5 object-contain ring-1 ring-white/15" />
-              <div>
-                <div id="ctrl-away-name" class="text-base font-black uppercase text-white">Marauders</div>
-                <div class="text-xs text-slate-400">Shortcut: <kbd class="rounded bg-slate-800 px-1.5 py-0.5 text-[10px] font-bold text-slate-200">A</kbd></div>
-              </div>
-            </div>
-            <div id="ctrl-away-score" class="font-scoreboard text-4xl font-bold text-red-400">0</div>
+          <div id="ctrl-away-name" class="-mt-1 truncate text-sm font-black uppercase leading-tight text-white sm:text-base">Marauders</div>
+          <button id="btn-away-goal" type="button" class="w-full rounded-xl bg-gradient-to-r from-red-600 to-rose-500 py-4 text-lg font-black uppercase tracking-wider text-white shadow-lg transition active:scale-95">+1 Goal</button>
+          <div class="grid grid-cols-3 gap-1.5">
+            <button id="btn-away-minus" type="button" class="rounded-xl border border-slate-700 bg-slate-800 py-2.5 text-sm font-bold text-slate-200 transition active:scale-95">−1</button>
+            <button id="btn-sc-away" type="button" class="col-span-2 rounded-xl border border-amber-500/40 bg-amber-500/10 py-2.5 text-xs font-black uppercase tracking-wider text-amber-300 transition active:scale-95">⚡ Corner</button>
           </div>
-          <div class="grid grid-cols-4 gap-2">
-            <button id="btn-away-goal" type="button" class="col-span-3 flex items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-red-600 to-rose-500 py-3.5 text-base font-black uppercase tracking-wider text-white shadow-lg transition hover:brightness-110 active:scale-95">
-              <span>+1 GOAL</span>
-            </button>
-            <button id="btn-away-minus" type="button" class="col-span-1 rounded-xl border border-slate-700 bg-slate-800 py-3.5 text-base font-bold text-slate-200 transition hover:bg-slate-700 active:scale-95">
-              -1
-            </button>
-          </div>
-          <button id="btn-sc-away" type="button" class="mt-2.5 w-full rounded-xl border border-amber-500/40 bg-amber-500/10 py-2 text-xs font-bold uppercase tracking-wider text-amber-300 transition hover:bg-amber-500/20">
-            ⚡ Short Corner (Away)
-          </button>
         </div>
 
+        <!-- CLOCK -->
+        <div class="col-span-2 space-y-2 rounded-2xl border border-slate-800 bg-slate-900/80 p-2.5 shadow-xl sm:p-4 lg:order-2 lg:col-span-1">
+          <div class="flex items-stretch gap-2">
+            <div class="flex min-w-0 flex-1 flex-col justify-center rounded-xl bg-slate-950/90 px-3 py-1.5 ring-1 ring-slate-800">
+              <div class="text-[10px] font-extrabold uppercase tracking-widest text-slate-500"><span id="ctrl-quarter-label">Q1</span> · Clock</div>
+              <div id="ctrl-clock-display" class="font-scoreboard text-4xl font-bold leading-tight tracking-wider text-white">15:00</div>
+            </div>
+            <button id="btn-clock-toggle" type="button" class="w-[44%] shrink-0 rounded-xl bg-emerald-500 py-3 text-base font-black uppercase tracking-wider text-slate-950 transition active:scale-95">Start Clock</button>
+          </div>
+          <div class="grid grid-cols-3 gap-1.5">
+            <button id="btn-clock-minus1m" type="button" class="rounded-xl bg-slate-800 py-2.5 text-sm font-bold text-slate-200 ring-1 ring-slate-700 active:scale-95">−1 min</button>
+            <button id="btn-clock-plus1m" type="button" class="rounded-xl bg-slate-800 py-2.5 text-sm font-bold text-slate-200 ring-1 ring-slate-700 active:scale-95">+1 min</button>
+            <button id="btn-clock-reset" type="button" class="rounded-xl bg-slate-800 py-2.5 text-xs font-bold uppercase text-slate-200 ring-1 ring-slate-700 active:scale-95">Reset Qtr</button>
+          </div>
+          <div class="grid grid-cols-6 gap-1.5" id="quarter-btn-group">
+            <button type="button" data-quarter="Q1" class="qtr-btn rounded-lg py-2 text-xs font-bold">Q1</button>
+            <button type="button" data-quarter="Q2" class="qtr-btn rounded-lg py-2 text-xs font-bold">Q2</button>
+            <button type="button" data-quarter="HT" class="qtr-btn rounded-lg py-2 text-xs font-bold">HT</button>
+            <button type="button" data-quarter="Q3" class="qtr-btn rounded-lg py-2 text-xs font-bold">Q3</button>
+            <button type="button" data-quarter="Q4" class="qtr-btn rounded-lg py-2 text-xs font-bold">Q4</button>
+            <button type="button" data-quarter="FT" class="qtr-btn rounded-lg py-2 text-xs font-bold">FT</button>
+          </div>
+        </div>
       </div>
 
-      <!-- Instant Replay -->
-  <div class="rounded-2xl border border-fuchsia-500/30 bg-slate-900/80 p-4 shadow-xl space-y-2">
-    <div class="flex items-center justify-between gap-2">
-      <span class="text-xs font-bold text-slate-300">Instant Replay (to connected screens)</span>
-      <span id="replay-status" class="text-[10px] font-bold text-slate-400"></span>
-    </div>
-    <div class="flex flex-wrap items-center gap-2">
-      <label class="cursor-pointer rounded-lg bg-rose-500/20 px-3 py-1.5 text-xs font-bold text-rose-300 ring-1 ring-rose-500/40 hover:bg-rose-500/30">
-        ● Record Replay
-        <input id="input-replay-record" type="file" accept="video/*" capture="environment" class="hidden" />
-      </label>
-      <label class="cursor-pointer rounded-lg bg-fuchsia-500/20 px-3 py-1.5 text-xs font-bold text-fuchsia-300 ring-1 ring-fuchsia-500/40 hover:bg-fuchsia-500/30">
-        Send Replay Clip
-        <input id="input-replay" type="file" accept="video/*" class="hidden" />
-      </label>
-      <button id="btn-play-armed" type="button" class="hidden rounded-lg bg-cyan-500 px-3 py-1.5 text-xs font-black text-slate-950">
-        ▶ Play Camera Replay
-      </button>
-      <button id="btn-stop-replay" type="button" class="rounded-lg bg-slate-800 px-3 py-1.5 text-xs font-bold text-white hover:bg-slate-700">
-        Stop Replay
-      </button>
-    </div>
-    <p class="text-[10px] leading-snug text-slate-500">Record or pick a clip, then tap who scored — the goal and replay go together. Only the last 7 seconds are shown; shorter recordings send faster.</p>
-  </div>
+      <!-- REPLAYS & ALERTS -->
+      <div class="space-y-2 rounded-2xl border border-fuchsia-500/30 bg-slate-900/80 p-2.5 shadow-xl sm:p-4">
+        <div class="flex items-center justify-between gap-2">
+          <span class="text-[10px] font-extrabold uppercase tracking-widest text-slate-500">Replay</span>
+          <span id="replay-status" class="truncate text-[10px] font-bold text-slate-400"></span>
+        </div>
+        <div class="grid grid-cols-3 gap-1.5">
+          <label class="cursor-pointer rounded-xl bg-rose-500/20 py-2.5 text-center text-xs font-bold text-rose-300 ring-1 ring-rose-500/40 active:scale-95">
+            ● Record
+            <input id="input-replay-record" type="file" accept="video/*" capture="environment" class="hidden" />
+          </label>
+          <label class="cursor-pointer rounded-xl bg-fuchsia-500/20 py-2.5 text-center text-xs font-bold text-fuchsia-300 ring-1 ring-fuchsia-500/40 active:scale-95">
+            Send clip
+            <input id="input-replay" type="file" accept="video/*" class="hidden" />
+          </label>
+          <button id="btn-stop-replay" type="button" class="rounded-xl bg-slate-800 py-2.5 text-xs font-bold text-white ring-1 ring-slate-700 active:scale-95">■ Stop</button>
+        </div>
+        <button id="btn-play-armed" type="button" class="hidden w-full rounded-xl bg-cyan-500 py-2.5 text-sm font-black text-slate-950">▶ Play Camera Replay</button>
+        <div class="grid grid-cols-2 gap-1.5">
+          <button id="btn-sc-toggle" type="button" class="rounded-xl border border-orange-500/40 bg-orange-500/10 py-2 text-[11px] font-bold uppercase text-orange-300 active:scale-95">⚡ Corner (no team)</button>
+          <button id="btn-clear-overlays" type="button" class="rounded-xl bg-slate-800 py-2 text-[11px] font-bold uppercase text-slate-300 ring-1 ring-slate-700 active:scale-95">Clear alerts</button>
+        </div>
+      </div>
+
+      <!-- MATCH SETUP: teams and grade are set before the match, so they sit out of the way -->
+      <details id="match-setup" class="rounded-2xl border border-slate-800 bg-slate-900/80 shadow-xl">
+        <summary class="flex cursor-pointer list-none items-center justify-between gap-2 px-3 py-2.5 sm:px-4">
+          <span class="shrink-0 whitespace-nowrap text-xs font-extrabold uppercase tracking-widest text-slate-400">⚙ Match setup</span>
+          <span id="match-setup-summary" class="truncate text-xs font-semibold text-slate-300"></span>
+        </summary>
+        <div class="grid grid-cols-1 gap-2 px-3 pb-3 sm:grid-cols-3 sm:px-4">
+          <label class="flex items-center justify-between gap-2 text-xs font-bold text-slate-400">Home
+            <select id="ctrl-home-select" class="w-2/3 rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm font-bold text-white"></select>
+          </label>
+          <label class="flex items-center justify-between gap-2 text-xs font-bold text-slate-400">Away
+            <select id="ctrl-away-select" class="w-2/3 rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm font-bold text-white"></select>
+          </label>
+          <label class="flex items-center justify-between gap-2 text-xs font-bold text-slate-400">Grade
+            <select id="ctrl-grade-select" class="w-2/3 rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm font-bold text-white"></select>
+          </label>
+        </div>
+      </details>
 
       <!-- Setup & Settings (collapsible) -->
       <details id="setup-details" class="group rounded-2xl border border-slate-800 bg-slate-950/60">
@@ -3436,10 +3404,10 @@
         const toggleBtn = document.getElementById('btn-clock-toggle');
         if (state.clockRunning) {
           toggleBtn.textContent = 'Pause Clock';
-          toggleBtn.className = 'col-span-2 rounded-xl bg-amber-500 py-2.5 text-sm font-black uppercase tracking-wider text-slate-950 transition hover:bg-amber-400';
+          toggleBtn.className = 'w-[44%] shrink-0 rounded-xl bg-amber-500 py-3 text-base font-black uppercase tracking-wider text-slate-950 transition active:scale-95';
         } else {
           toggleBtn.textContent = 'Start Clock';
-          toggleBtn.className = 'col-span-2 rounded-xl bg-emerald-500 py-2.5 text-sm font-black uppercase tracking-wider text-slate-950 transition hover:bg-emerald-400';
+          toggleBtn.className = 'w-[44%] shrink-0 rounded-xl bg-emerald-500 py-3 text-base font-black uppercase tracking-wider text-slate-950 transition active:scale-95';
         }
       }
 
@@ -3666,14 +3634,18 @@
         applyClubLogo(document.getElementById('ctrl-home-logo'), home.id);
         applyClubLogo(document.getElementById('ctrl-away-logo'), away.id);
         document.getElementById('ctrl-home-score').textContent = state.homeScore;
+        const qLabel = document.getElementById('ctrl-quarter-label');
+        if (qLabel) qLabel.textContent = state.quarter;
+        const setupSummary = document.getElementById('match-setup-summary');
+        if (setupSummary) setupSummary.textContent = home.name + ' v ' + away.name + ' · ' + state.grade;
         document.getElementById('ctrl-away-score').textContent = state.awayScore;
 
         // Quarter buttons
         document.querySelectorAll('.qtr-btn').forEach((btn) => {
           const q = btn.getAttribute('data-quarter');
           btn.className = q === state.quarter
-            ? 'qtr-btn rounded-lg bg-amber-500 py-1.5 text-xs font-black text-slate-950'
-            : 'qtr-btn rounded-lg bg-slate-800 py-1.5 text-xs font-bold text-slate-300 hover:bg-slate-700';
+            ? 'qtr-btn rounded-lg bg-amber-500 py-2 text-xs font-black text-slate-950'
+            : 'qtr-btn rounded-lg bg-slate-800 py-2 text-xs font-bold text-slate-300 hover:bg-slate-700';
         });
 
         // Audio Controls
@@ -4020,6 +3992,11 @@
         document.getElementById('btn-host-room').addEventListener('click', hostWebRoom);
         const setupDetails = document.getElementById('setup-details');
         try { if (localStorage.getItem('plha_setup_open') === '1') setupDetails.open = true; } catch (e) {}
+        const matchSetup = document.getElementById('match-setup');
+        try { if (localStorage.getItem('plha_match_setup_open') === '1') matchSetup.open = true; } catch (e) {}
+        matchSetup.addEventListener('toggle', () => {
+          try { localStorage.setItem('plha_match_setup_open', matchSetup.open ? '1' : '0'); } catch (e) {}
+        });
         setupDetails.addEventListener('toggle', () => {
           try { localStorage.setItem('plha_setup_open', setupDetails.open ? '1' : '0'); } catch (e) {}
         });
