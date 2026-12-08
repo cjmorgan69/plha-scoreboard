@@ -314,6 +314,23 @@
       #sc-picker-cancel { margin-top: 8px; padding: 6px 0; }
     }
 
+    /* Cover page */
+    .cover-page {
+      container-type: size;
+      background: radial-gradient(ellipse at 50% 30%, #12203f 0%, #070b16 70%);
+      gap: 1.6cqh;
+      padding: 4cqh 4cqw;
+    }
+    .cover-page .cover-crest { width: min(26cqh, 22cqw); height: min(26cqh, 22cqw); padding: 1cqh; box-shadow: 0 0 0 0.6cqh rgba(251,191,36,0.55), 0 0 6cqh rgba(251,191,36,0.25); }
+    .cover-page .cover-title { font-size: min(6.4cqh, 4.6cqw); letter-spacing: 0.12em; line-height: 1.1; margin-top: 1cqh; }
+    .cover-page .cover-venue { font-size: min(3.2cqh, 2.6cqw); }
+    .cover-page .cover-time { font-size: min(16cqh, 12cqw); line-height: 1; margin-top: 1cqh; }
+    .cover-page .cover-date { font-size: min(3cqh, 2.4cqw); letter-spacing: 0.2em; }
+    .cover-page .cover-message { font-size: min(4.2cqh, 3.2cqw); padding: 1cqh 3cqw; letter-spacing: 0.08em; }
+    .cover-page .cover-clubs { gap: 2cqw; margin-top: 2cqh; }
+    .cover-page .cover-clubs img { width: min(9cqh, 7cqw); height: min(9cqh, 7cqw); border-radius: 22%; background: #fff; padding: 0.5cqh; object-fit: contain; opacity: 0.92; animation: cover-float 4s ease-in-out infinite; }
+    @keyframes cover-float { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-0.8cqh); } }
+
     #setup-details > summary::-webkit-details-marker { display: none; }
 
     #room-qr-small svg, #room-qr-large svg { width: 100%; height: 100%; display: block; }
@@ -547,7 +564,7 @@
       <div id="scoreboard-stage" class="scoreboard-stage scoreboard-grid-bg mx-auto aspect-video w-full rounded-2xl border border-slate-700/70 shadow-2xl flex flex-col justify-between p-4 sm:p-6 lg:p-8">
 
         <!-- Hover HUD (only needed in pure Display mode) -->
-        <div id="display-hud" class="display-only-hud absolute right-4 top-4 z-30 flex items-center gap-2">
+        <div id="display-hud" class="display-only-hud absolute right-4 top-4 z-[70] flex items-center gap-2">
           <span id="display-hud-room" class="hidden rounded-lg bg-slate-900/90 px-3 py-1.5 text-xs font-bold text-cyan-300 ring-1 ring-cyan-500/40 backdrop-blur"></span>
           <button id="display-audio-unlock-btn" type="button" class="rounded-lg bg-slate-900/90 px-3 py-1.5 text-xs font-semibold text-amber-300 ring-1 ring-amber-400/40 backdrop-blur hover:bg-slate-800">
             Enable Sound
@@ -664,6 +681,17 @@
           </div>
         </div>
 
+        <!-- COVER PAGE: shown on every screen when no game is on -->
+        <div id="cover-overlay" class="cover-page absolute inset-0 z-[60] hidden flex-col items-center justify-center overflow-hidden text-center">
+          <img src="assets/plha-crest.jpg" alt="PLHA" class="cover-crest rounded-[18%] bg-white object-contain" />
+          <div class="cover-title font-black uppercase text-amber-400">Port Lincoln Hockey Association</div>
+          <div class="cover-venue font-semibold text-slate-300">Ravendale Sporting Complex · Port Lincoln</div>
+          <div id="cover-time" class="cover-time font-scoreboard font-bold text-white">--:--</div>
+          <div id="cover-date" class="cover-date font-semibold uppercase text-slate-400"></div>
+          <div id="cover-message" class="cover-message hidden rounded-full bg-amber-500/15 font-black uppercase text-amber-300 ring-1 ring-amber-400/40"></div>
+          <div id="cover-clubs" class="cover-clubs flex items-center justify-center"></div>
+        </div>
+
         <div id="goal-overlay" class="pointer-events-none absolute inset-0 z-30 hidden items-center justify-center bg-black/80 backdrop-blur-sm">
           <div id="goal-shockwave-1" class="animate-shockwave absolute h-56 w-56 sm:h-80 sm:w-80 rounded-full border-amber-400"></div>
           <div id="goal-shockwave-2" class="animate-shockwave absolute h-56 w-56 sm:h-80 sm:w-80 rounded-full border-white" style="animation-delay: 0.35s;"></div>
@@ -761,8 +789,9 @@
           <button id="btn-stop-replay" type="button" class="rounded-xl bg-slate-800 py-2.5 text-xs font-bold text-white ring-1 ring-slate-700 active:scale-95">■ Stop</button>
         </div>
         <button id="btn-play-armed" type="button" class="hidden w-full rounded-xl bg-cyan-500 py-2.5 text-sm font-black text-slate-950">▶ Play Camera Replay</button>
-        <div class="grid grid-cols-2 gap-1.5">
-          <button id="btn-sc-toggle" type="button" class="rounded-xl border border-orange-500/40 bg-orange-500/10 py-2 text-[11px] font-bold uppercase text-orange-300 active:scale-95">⚡ Corner (no team)</button>
+        <div class="grid grid-cols-3 gap-1.5">
+          <button id="btn-cover-toggle" type="button" class="rounded-xl bg-sky-500/15 py-2 text-[11px] font-bold uppercase text-sky-300 ring-1 ring-sky-500/40 active:scale-95">🖼 Cover</button>
+          <button id="btn-sc-toggle" type="button" class="rounded-xl border border-orange-500/40 bg-orange-500/10 py-2 text-[11px] font-bold uppercase text-orange-300 active:scale-95">⚡ Corner</button>
           <button id="btn-clear-overlays" type="button" class="rounded-xl bg-slate-800 py-2 text-[11px] font-bold uppercase text-slate-300 ring-1 ring-slate-700 active:scale-95">Clear alerts</button>
         </div>
       </div>
@@ -782,6 +811,9 @@
           </label>
           <label class="flex items-center justify-between gap-2 text-xs font-bold text-slate-400">Grade
             <select id="ctrl-grade-select" class="w-2/3 rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm font-bold text-white"></select>
+          </label>
+          <label class="flex items-center justify-between gap-2 text-xs font-bold text-slate-400 sm:col-span-3">Cover message
+            <input id="ctrl-cover-message" type="text" maxlength="60" placeholder="e.g. Next game 2:30 pm" class="w-2/3 rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm font-semibold text-white placeholder-slate-500 sm:w-5/6" />
           </label>
         </div>
       </details>
@@ -1165,6 +1197,9 @@
         volume: 0.85,
         muted: false,
         audioTarget: 'both', // 'both' | 'display' | 'control'
+        coverOn: false,   // cover page on every screen (no game on)
+        coverMessage: '', // optional line on the cover, e.g. "Next game 2:30 pm"
+
         customAudioMeta: {}, // { [slotId]: { name: string } }
         lastEvent: null, // { id, type, clubId, preset, target }
         updatedAt: Date.now()
@@ -1614,6 +1649,7 @@
       let lastProcessedEventId = null;
 
       function triggerGoal(side) {
+        state.coverOn = false; // a goal means a game is on
         const clubId = side === 'home' ? state.homeClub : state.awayClub;
         if (side === 'home') state.homeScore += 1;
         else state.awayScore += 1;
@@ -1798,6 +1834,7 @@
         if (on === state.clockRunning) return;
         if (on) {
           if (state.secondsRemaining <= 0) return;
+          state.coverOn = false; // starting the clock means a game is on
           state.clockStartedAt = Date.now();
           state.clockRunning = true;
         } else {
@@ -3568,8 +3605,43 @@
         sc('cam-away-sc', 'away');
       }
 
+      let coverTicker = null;
+      function renderCover() {
+        const el = document.getElementById('cover-overlay');
+        if (!el) return;
+        const on = Boolean(state.coverOn);
+        el.classList.toggle('hidden', !on);
+        el.classList.toggle('flex', on);
+        const clubs = document.getElementById('cover-clubs');
+        if (clubs && !clubs.childElementCount) {
+          clubs.innerHTML = Object.values(DEFAULT_CLUBS).map((c, i) =>
+            `<img src="${c.logo && c.logo.indexOf('http') === 0 ? c.fallbackLogo : c.logo}" alt="${c.name}" style="animation-delay:${(i * 0.35).toFixed(2)}s" />`).join('');
+        }
+        const msg = document.getElementById('cover-message');
+        const text = (state.coverMessage || '').trim();
+        if (msg) { msg.textContent = text; msg.classList.toggle('hidden', !text); }
+        const input = document.getElementById('ctrl-cover-message');
+        if (input && document.activeElement !== input && input.value !== (state.coverMessage || '')) input.value = state.coverMessage || '';
+        const btn = document.getElementById('btn-cover-toggle');
+        if (btn) {
+          btn.textContent = on ? '🖼 Cover on' : '🖼 Cover';
+          btn.className = 'rounded-xl py-2 text-[11px] font-bold uppercase ring-1 active:scale-95 ' +
+            (on ? 'bg-sky-500 text-slate-950 ring-sky-400' : 'bg-sky-500/15 text-sky-300 ring-sky-500/40');
+        }
+        const tick = () => {
+          const now = new Date();
+          const t = document.getElementById('cover-time');
+          const d = document.getElementById('cover-date');
+          if (t) t.textContent = now.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+          if (d) d.textContent = now.toLocaleDateString([], { weekday: 'long', day: 'numeric', month: 'long' });
+        };
+        clearInterval(coverTicker);
+        if (on) { tick(); coverTicker = setInterval(tick, 10000); }
+      }
+
       function renderAll() {
         renderCameraScore();
+        renderCover();
         renderTunePickers();
         const home = DEFAULT_CLUBS[state.homeClub] || DEFAULT_CLUBS.panthers;
         const away = DEFAULT_CLUBS[state.awayClub] || DEFAULT_CLUBS.marauders;
@@ -3858,6 +3930,17 @@
         document.getElementById('btn-sc-home').addEventListener('click', () => requestShortCorner('home'));
         document.getElementById('btn-sc-away').addEventListener('click', () => requestShortCorner('away'));
         document.getElementById('btn-sc-toggle').addEventListener('click', () => requestShortCorner('toggle'));
+        document.getElementById('btn-cover-toggle').addEventListener('click', () => {
+          state.coverOn = !state.coverOn;
+          saveAndBroadcast();
+          renderAll();
+          showToast(state.coverOn ? 'Cover page on — all screens' : 'Cover page off', 'cyan');
+        });
+        document.getElementById('ctrl-cover-message').addEventListener('change', (e) => {
+          state.coverMessage = e.target.value.slice(0, 60);
+          saveAndBroadcast();
+          renderAll();
+        });
         document.getElementById('btn-clear-overlays').addEventListener('click', () => {
           state.shortCornerActive = false;
           state.shortCornerTeam = null;
