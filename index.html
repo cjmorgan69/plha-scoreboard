@@ -6,13 +6,13 @@
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
-  <meta name="apple-mobile-web-app-title" content="PLHA Score" />
+  <meta name="apple-mobile-web-app-title" content="Scoreboard" />
   <link rel="icon" type="image/png" sizes="32x32" href="favicon-32.png" />
   <link rel="icon" href="favicon.ico" sizes="any" />
   <link rel="apple-touch-icon" href="apple-touch-icon.png" />
   <link rel="icon" type="image/png" sizes="192x192" href="icon-192.png" />
   <meta name="theme-color" content="#060911" />
-  <title>PLHA Scoreboard — Port Lincoln Hockey Association</title>
+  <title>Hockey Scoreboard</title>
   <!-- Styles and scripts are kept in this repo so the page never depends on another site
        being up. Rebuild vendor/tailwind.css after adding new classes: see vendor/README.md -->
   <link rel="stylesheet" href="vendor/tailwind.css" />
@@ -406,16 +406,16 @@
   <header id="app-topbar" class="sticky top-0 z-40 border-b border-slate-800/80 bg-slate-950/90 backdrop-blur-md">
     <div class="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-2 px-3 py-2 sm:gap-3 sm:px-4 sm:py-2.5">
       <div class="flex items-center gap-3">
-        <img id="topbar-plha-logo" src="assets/plha-crest.jpg" alt="PLHA Crest" class="h-9 w-9 rounded-lg bg-white p-0.5 object-contain ring-1 ring-amber-400/40" />
+        <img id="topbar-plha-logo" data-brand-logo src="assets/hockey-icon.png" alt="" class="h-9 w-9 rounded-lg bg-white p-0.5 object-contain ring-1 ring-amber-400/40" />
         <div>
           <div class="flex items-center gap-2">
-            <h1 class="text-sm font-extrabold tracking-wide text-white sm:text-base">PLHA SCOREBOARD</h1>
+            <h1 data-brand-title class="text-sm font-extrabold uppercase tracking-wide text-white sm:text-base">Hockey Scoreboard</h1>
             <span id="sync-status-pill" class="inline-flex items-center gap-1.5 rounded-full bg-emerald-500/15 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-300 ring-1 ring-emerald-500/30">
               <span class="h-1.5 w-1.5 rounded-full bg-emerald-400 animate-pulse"></span>
               <span id="sync-status-text">Local Sync Ready</span>
             </span>
           </div>
-          <p class="hidden text-[11px] text-slate-400 sm:block">Ravendale Sporting Complex · Port Lincoln, SA</p>
+          <p data-brand-venue class="hidden text-[11px] text-slate-400 sm:block"></p>
         </div>
       </div>
 
@@ -439,7 +439,7 @@
   <!-- Camera operator page (?view=camera) -->
   <section id="camera-panel" class="hidden min-h-screen flex-col items-center justify-center gap-5 p-6 text-center" style="padding-top: max(env(safe-area-inset-top), 1.5rem);">
     <button id="cam-back" type="button" class="hidden self-start rounded-lg bg-slate-800 px-3 py-1.5 text-xs font-bold text-white ring-1 ring-slate-700">← Back to controls</button>
-    <div id="cam-title" class="text-xs font-extrabold uppercase tracking-[0.25em] text-amber-400">PLHA Replay Camera</div>
+    <div id="cam-title" class="text-xs font-extrabold uppercase tracking-[0.25em] text-amber-400">Replay Camera</div>
     <div id="cam-peer-status" class="rounded-full bg-slate-800 px-3 py-1 text-xs font-bold text-slate-300">Connecting…</div>
     <!-- Live replay camera: films all the time, one tap sends the last few seconds -->
     <div id="cam-live-box" class="relative w-full max-w-sm overflow-hidden rounded-3xl bg-black ring-1 ring-slate-700" style="aspect-ratio: 16 / 9; touch-action: none;">
@@ -580,13 +580,13 @@
         <!-- Top Stadium Header -->
         <div id="disp-header" class="relative z-10 flex items-center justify-between gap-4 border-b border-white/10 pb-3 sm:pb-4">
           <div class="flex items-center gap-3 sm:gap-4">
-            <img id="disp-plha-logo" src="assets/plha-crest.jpg" alt="PLHA Logo" class="h-10 w-10 sm:h-14 sm:w-14 rounded-xl bg-white p-1 object-contain ring-2 ring-amber-400/50 shadow-lg" />
+            <img id="disp-plha-logo" data-brand-logo src="assets/hockey-icon.png" alt="" class="h-10 w-10 sm:h-14 sm:w-14 rounded-xl bg-white p-1 object-contain ring-2 ring-amber-400/50 shadow-lg" />
             <div>
-              <div class="text-xs sm:text-base lg:text-xl font-black uppercase tracking-[0.16em] text-amber-400">Port Lincoln Hockey Association</div>
+              <div class="text-xs sm:text-base lg:text-xl font-black uppercase tracking-[0.16em] text-amber-400" data-brand-title>Hockey Scoreboard</div>
               <div class="flex flex-wrap items-center gap-2 text-[10px] sm:text-xs lg:text-sm font-semibold text-slate-300">
                 <span id="disp-grade" class="rounded bg-white/10 px-2 py-0.5 text-white">Mens A Grade</span>
-                <span class="text-slate-400">•</span>
-                <span>Ravendale Sporting Complex</span>
+                <span class="text-slate-400" data-brand-venue-sep>•</span>
+                <span data-brand-venue></span>
               </div>
             </div>
           </div>
@@ -639,15 +639,13 @@
         <div id="disp-footer" class="relative z-10 flex items-center justify-between gap-4 border-t border-white/10 pt-2 sm:pt-3">
           <div class="flex items-center gap-2 text-[10px] sm:text-xs font-semibold uppercase tracking-widest text-slate-400">
             <span class="inline-block h-2 w-2 rounded-full bg-emerald-400"></span>
-            <span>PLHA Matchday Live</span>
+            <span>Matchday Live</span>
           </div>
           <div id="disp-audio-now" class="hidden items-center gap-2 rounded-full bg-cyan-500/20 px-3 py-1 text-xs font-bold text-cyan-200 ring-1 ring-cyan-400/40">
             <span class="h-2 w-2 rounded-full bg-cyan-400 animate-ping"></span>
             <span id="disp-audio-label">Playing Soundtrack</span>
           </div>
-          <div class="text-[10px] sm:text-xs font-semibold uppercase tracking-widest text-slate-400">
-            Panthers · Marauders · Flinders · Wanderers
-          </div>
+          <div id="disp-footer-teams" class="text-[10px] sm:text-xs font-semibold uppercase tracking-widest text-slate-400"></div>
         </div>
 
         <!-- SHORT CORNER OVERLAY BANNER -->
@@ -683,9 +681,9 @@
 
         <!-- COVER PAGE: shown on every screen when no game is on -->
         <div id="cover-overlay" class="cover-page absolute inset-0 z-[60] hidden flex-col items-center justify-center overflow-hidden text-center">
-          <img src="assets/plha-crest.jpg" alt="PLHA" class="cover-crest rounded-[18%] bg-white object-contain" />
-          <div class="cover-title font-black uppercase text-amber-400">Port Lincoln Hockey Association</div>
-          <div class="cover-venue font-semibold text-slate-300">Ravendale Sporting Complex · Port Lincoln</div>
+          <img data-brand-logo src="assets/hockey-icon.png" alt="" class="cover-crest rounded-[18%] bg-white object-contain" />
+          <div class="cover-title font-black uppercase text-amber-400" data-brand-title>Hockey Scoreboard</div>
+          <div class="cover-venue font-semibold text-slate-300" data-brand-venue></div>
           <div id="cover-time" class="cover-time font-scoreboard font-bold text-white">--:--</div>
           <div id="cover-date" class="cover-date font-semibold uppercase text-slate-400"></div>
           <div id="cover-message" class="cover-message hidden rounded-full bg-amber-500/15 font-black uppercase text-amber-300 ring-1 ring-amber-400/40"></div>
@@ -964,6 +962,21 @@
       // ==========================================
       // 1. CLUBS & GROUNDED PLHA DATA
       // ==========================================
+      // Branding shown on the scoreboard, cover page, top bar and page title. To bring back
+      // Port Lincoln Hockey Association, use:
+      //   { title: 'Port Lincoln Hockey Association', venue: 'Ravendale Sporting Complex · Port Lincoln',
+      //     logo: 'assets/plha-crest.jpg' }
+      // and copy the icons in assets/brand/plha/ back to the top folder.
+      const BRAND = { title: 'Hockey Scoreboard', venue: '', logo: 'assets/hockey-icon.png' };
+      function applyBrand() {
+        document.title = BRAND.title;
+        document.querySelectorAll('[data-brand-title]').forEach((el) => { el.textContent = BRAND.title; });
+        document.querySelectorAll('[data-brand-venue]').forEach((el) => { el.textContent = BRAND.venue; el.classList.toggle('!hidden', !BRAND.venue); });
+        document.querySelectorAll('[data-brand-venue-sep]').forEach((el) => { el.classList.toggle('!hidden', !BRAND.venue); });
+        document.querySelectorAll('[data-brand-logo]').forEach((el) => { el.src = BRAND.logo; });
+      }
+      applyBrand();
+
       const DEFAULT_CLUBS = {
         panthers: {
           id: 'panthers',
@@ -2379,11 +2392,11 @@
       function saveClipToPhone(clip) {
         const stamp = clip.at.toISOString().slice(0, 16).replace('T', '-').replace(':', '');
         const ext = clip.file.type.indexOf('webm') !== -1 ? 'webm' : 'mp4';
-        const file = new File([clip.file], 'PLHA-replay-' + stamp + '.' + ext, { type: clip.file.type });
+        const file = new File([clip.file], 'replay-' + stamp + '.' + ext, { type: clip.file.type });
         // iPhone: the share sheet offers "Save Video" (to Photos)
         try {
           if (navigator.canShare && navigator.canShare({ files: [file] })) {
-            navigator.share({ files: [file], title: 'PLHA replay' }).catch(() => {});
+            navigator.share({ files: [file], title: 'Hockey replay' }).catch(() => {});
             return;
           }
         } catch (e) {}
@@ -3706,6 +3719,8 @@
         applyClubLogo(document.getElementById('ctrl-home-logo'), home.id);
         applyClubLogo(document.getElementById('ctrl-away-logo'), away.id);
         document.getElementById('ctrl-home-score').textContent = state.homeScore;
+        const footerTeams = document.getElementById('disp-footer-teams');
+        if (footerTeams) footerTeams.textContent = home.name + ' v ' + away.name;
         const qLabel = document.getElementById('ctrl-quarter-label');
         if (qLabel) qLabel.textContent = state.quarter;
         const setupSummary = document.getElementById('match-setup-summary');
