@@ -976,6 +976,8 @@
         document.querySelectorAll('[data-brand-logo]').forEach((el) => { el.src = BRAND.logo; });
       }
       applyBrand();
+      // The name shown on the scoreboard itself (a team can have a shorter one, e.g. "Aus")
+      function boardName(club) { return (club && (club.boardName || club.name)) || ''; }
 
       const DEFAULT_CLUBS = {
         panthers: {
@@ -1023,6 +1025,7 @@
         australia: {
           id: 'australia',
           name: 'Aus Wattles',
+          boardName: 'Aus', // shown on the scoreboard; the full name is in the team list
           short: 'WAT',
           fullName: 'Australia (Wattles)',
           primary: '#00A651',
@@ -1106,6 +1109,7 @@
         venom: {
           id: 'venom',
           name: 'Aus Venom',
+          boardName: 'Aus', // shown on the scoreboard; the full name is in the team list
           short: 'VEN',
           fullName: 'Australia Mens (Venom)',
           primary: '#F97316', // the logo's orange
@@ -1828,7 +1832,7 @@
         const stage = document.getElementById('scoreboard-stage');
 
         applyClubLogo(logo, club.id);
-        teamName.textContent = club.name.toUpperCase() + ' +1';
+        teamName.textContent = boardName(club).toUpperCase() + ' +1';
         teamName.style.color = club.accent;
 
         overlay.classList.remove('hidden');
@@ -3687,8 +3691,8 @@
         // Display elements
         document.getElementById('disp-grade').textContent = state.grade;
         document.getElementById('disp-quarter').textContent = state.quarter;
-        document.getElementById('disp-home-name').textContent = home.name.toUpperCase();
-        document.getElementById('disp-away-name').textContent = away.name.toUpperCase();
+        document.getElementById('disp-home-name').textContent = boardName(home).toUpperCase();
+        document.getElementById('disp-away-name').textContent = boardName(away).toUpperCase();
         applyClubLogo(document.getElementById('disp-home-logo'), home.id);
         applyClubLogo(document.getElementById('disp-away-logo'), away.id);
 
@@ -3722,9 +3726,9 @@
           scOverlay.classList.remove('hidden');
           scOverlay.classList.add('flex');
           if (state.shortCornerTeam === 'home') {
-            scLabel.textContent = home.name.toUpperCase() + ' PENALTY CORNER';
+            scLabel.textContent = boardName(home).toUpperCase() + ' PENALTY CORNER';
           } else if (state.shortCornerTeam === 'away') {
-            scLabel.textContent = away.name.toUpperCase() + ' PENALTY CORNER';
+            scLabel.textContent = boardName(away).toUpperCase() + ' PENALTY CORNER';
           } else {
             scLabel.textContent = 'PENALTY CORNER SETUP';
           }
@@ -3745,7 +3749,7 @@
         applyClubLogo(document.getElementById('ctrl-away-logo'), away.id);
         document.getElementById('ctrl-home-score').textContent = state.homeScore;
         const footerTeams = document.getElementById('disp-footer-teams');
-        if (footerTeams) footerTeams.textContent = home.name + ' v ' + away.name;
+        if (footerTeams) footerTeams.textContent = boardName(home) + ' v ' + boardName(away);
         const qLabel = document.getElementById('ctrl-quarter-label');
         if (qLabel) qLabel.textContent = state.quarter;
         const setupSummary = document.getElementById('match-setup-summary');
